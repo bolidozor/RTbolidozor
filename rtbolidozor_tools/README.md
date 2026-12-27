@@ -11,6 +11,16 @@ Následující tasky běží automaticky přes django-Q worker (`django_q` konte
 | `tasks.file_index` | každých 15 min | Indexace nových souborů ze /storage do DB (posledních 2 hodiny) |
 | `tasks.run_meteor_clusterer` | každých 15 min | Hledání multibolid shluků za posledních 30 dní |
 | `tasks.updateStationStatus` | každou hodinu | Aktualizace stavu stanic |
+| `tasks.generate_statistics` | každou hodinu | Předgenerování statistik do cache |
+| `tasks.weekly_reindex_and_backfill` | týdně | file_index + backfill parametrů za poslední měsíc |
+
+Každý task je chráněn Redis zámkem — pokud ještě běží předchozí instance, nová se přeskočí.
+
+### Stav django-Q
+
+```bash
+docker exec django_q python3 /tools/qstatus.py
+```
 
 ---
 

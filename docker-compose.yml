@@ -3,6 +3,7 @@ services:
   django:
     image: django:latest
     container_name: django_app
+    restart: unless-stopped
     build:
       context: ./rtbolidozor_backend
       dockerfile: Dockerfile_guicorn
@@ -25,6 +26,7 @@ services:
   websocket:
     image: django:latest
     container_name: websocket_app
+    restart: unless-stopped
     build:
       context: ./rtbolidozor_backend
       dockerfile: Dockerfile_daphne
@@ -45,6 +47,7 @@ services:
   worker:
     image: django:latest
     container_name: django_q
+    restart: unless-stopped
     build:
       context: ./rtbolidozor_backend
       dockerfile: Dockerfile_guicorn
@@ -69,6 +72,7 @@ services:
   vue:
     image: node:latest
     container_name: vue_app
+    restart: unless-stopped
     build:
       context: ./rtbolidozor_frontend
       dockerfile: Dockerfile_vue
@@ -98,6 +102,7 @@ services:
   db:
     image: postgres:13
     container_name: postgres
+    restart: unless-stopped
     volumes:
       - /data/bolidozor/postgres:/var/lib/postgresql/data
     env_file:
@@ -110,6 +115,7 @@ services:
   nginx:
     image: nginx:latest
     container_name: nginx
+    restart: unless-stopped
     build:
       context: ./rtbolidozor_nginx
       dockerfile: Dockerfile_nginx

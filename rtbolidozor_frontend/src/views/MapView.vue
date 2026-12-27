@@ -88,8 +88,22 @@
         console.error('WebSocket error:', error);
       };
     }, 
+    playEventSound() {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.3);
+      gain.gain.setValueAtTime(0.4, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.4);
+    },
     handleWebSocketMessage(data) {
-      // Příklad aktualizace observatories
+      this.playEventSound();
       var event_obs = data.message.observatory;
       console.log('HandleWebsocket:', event_obs);
       console.log(this.observatories);
