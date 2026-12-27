@@ -1,15 +1,48 @@
 
 from django_q.tasks import async_task
-import time 
+import time
+import signal
 from datetime import datetime, timedelta, timezone
+from collections import defaultdict
+from contextlib import contextmanager
 import glob2
 import re
 import os
 import hashlib
 import pandas as pd
 
+import redis as redis_lib
+from django.db.models import Q
 from .models import Snapshot, File, Event, Station, MultiStationEvent
 from astropy.io import fits
+
+_redis = redis_lib.Redis(host='redis', port=6379, db=0)
+
+
+@contextmanager
+def task_lock(lock_name, timeout=3600):
+    """Získá Redis SET NX zámek sdílený napříč workery. Pokud je task již spuštěn, vrátí False."""
+    key = f'task_lock_{lock_name}'
+    acquired = _redis.set(key, '1', nx=True, ex=timeout)
+    try:
+        yield bool(acquired)
+    finally:
+        if acquired:
+            _redis.delete(key)
+
+
+@contextmanager
+def task_timeout(seconds, name='task'):
+    """SIGALRM timeout — vyvolá TimeoutError pokud task neprojde za daný čas."""
+    def _handler(signum, frame):
+        raise TimeoutError(f"{name} timed out after {seconds}s")
+    old = signal.signal(signal.SIGALRM, _handler)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
 
 def md5Checksum(filePath):
     with open(filePath, 'rb') as fh:
@@ -33,7 +66,16 @@ def generate_date_regex(year, month, day_start, day_end):
     return f"/{year}/{month:02}/{day_range}/"
 
         
-def file_index(duration = None, date_from = None, date_to = None, check_met = True, check_snap = True, check_meta = True):
+def file_index(duration=None, date_from=None, date_to=None, check_met=True, check_snap=True, check_meta=True):
+    with task_lock('file_index', timeout=1800) as acquired:
+        if not acquired:
+            print("file_index: jiz bezi, preskakuji")
+            return "skipped: already running"
+        with task_timeout(900, 'file_index'):
+            return _file_index(duration, date_from, date_to, check_met, check_snap, check_meta)
+
+
+def _file_index(duration=None, date_from=None, date_to=None, check_met=True, check_snap=True, check_meta=True):
     start = datetime.now()
 
     if duration:
@@ -170,10 +212,19 @@ def file_index(duration = None, date_from = None, date_to = None, check_met = Tr
         
 
     print("Task1 done: ", datetime.now() - start)
+
+    backfill_from = datetime.now(timezone.utc) - timedelta(hours=12)
+    backfill_params(date_from=backfill_from)
+
     return "Task1 done, duration {}".format(datetime.now() - start)
 
 
 def updateStationStatus():
+    with task_timeout(300, 'updateStationStatus'):
+        return _updateStationStatus()
+
+
+def _updateStationStatus():
     start = datetime.now()
     metadata = {}
     for station in Station.objects.all():
@@ -301,13 +352,155 @@ def find_multibolid():
 
 def run_meteor_clusterer():
     """Wrapper pro django-Q scheduler - spouští MeteorClusterer."""
-    clusterer = MeteorClusterer()
-    return f"MeteorClusterer dokoncen"
+    with task_lock('run_meteor_clusterer', timeout=1800) as acquired:
+        if not acquired:
+            print("run_meteor_clusterer: jiz bezi, preskakuji")
+            return "skipped: already running"
+        with task_timeout(900, 'run_meteor_clusterer'):
+            clusterer = MeteorClusterer()
+            return "MeteorClusterer dokoncen"
+
+
+def _met_path_to_meta_csv(path):
+    parts = path.split('/')
+    try:
+        met_idx = parts.index('meteors')
+    except ValueError:
+        return None
+    base    = '/'.join(parts[:met_idx])
+    year    = parts[met_idx + 1]
+    month   = parts[met_idx + 2]
+    day     = parts[met_idx + 3]
+    hour    = parts[met_idx + 4]
+    fname   = parts[-1]
+    station = fname.split('_')[1] if '_' in fname else ''
+    meta_name = f"{year}{month}{day}{hour}0000_{station}_meta.csv"
+    return f"{base}/data/{year}/{month}/{day}/{meta_name}"
+
+
+def backfill_params(date_from=None, date_to=None):
+    """Doplní chybějící duration, peak_frequency a magnitude z meta.csv souborů."""
+    base_qs = (
+        Event.objects
+        .filter(met_file__isnull=False)
+        .filter(Q(duration__isnull=True) | Q(peak_frequency__isnull=True) | Q(magnitude__isnull=True))
+        .select_related('met_file')
+    )
+    if date_from:
+        base_qs = base_qs.filter(obs_start_time__gte=date_from)
+    if date_to:
+        base_qs = base_qs.filter(obs_start_time__lte=date_to)
+
+    total_missing = base_qs.count()
+    print(f"Eventu s chybejicimi parametry: {total_missing}")
+
+    combos = (
+        base_qs
+        .values('station_id', 'obs_start_time__year', 'obs_start_time__month')
+        .distinct()
+        .order_by('obs_start_time__year', 'obs_start_time__month', 'station_id')
+    )
+    combo_list = list(combos)
+    print(f"Kombinaci (stanice x mesic): {len(combo_list)}")
+
+    total_updated = total_nofile = total_notfound = 0
+
+    for i, combo in enumerate(combo_list):
+        station = combo['station_id']
+        year    = combo['obs_start_time__year']
+        month   = combo['obs_start_time__month']
+
+        chunk_qs = base_qs.filter(
+            station_id=station,
+            obs_start_time__year=year,
+            obs_start_time__month=month,
+        )
+        print(f"[{i+1}/{len(combo_list)}] {station} {year}/{month:02d} — {chunk_qs.count()} eventu", end=' ', flush=True)
+
+        meta_map = defaultdict(list)
+        for event in chunk_qs.iterator(chunk_size=2000):
+            path = str(event.met_file.file_path)
+            meta_path = _met_path_to_meta_csv(path)
+            if meta_path:
+                meta_map[meta_path].append((event, path.split('/')[-1]))
+
+        updated = skipped_nofile = skipped_notfound = 0
+
+        for meta_path, ev_list in meta_map.items():
+            if not os.path.exists(meta_path):
+                skipped_nofile += len(ev_list)
+                continue
+            try:
+                df = pd.read_csv(meta_path, sep=';', comment='#', header=0,
+                                 names=['filename', 'noise', 'peak_f', 'mag', 'duration'])
+                df_met = df[df['filename'].str.contains('_met.fits', na=False)]
+                row_map = {row['filename']: row for _, row in df_met.iterrows()}
+            except Exception as e:
+                print(f"\n  Chyba cteni {meta_path}: {e}")
+                continue
+
+            bulk = []
+            for event, met_name in ev_list:
+                if met_name not in row_map:
+                    skipped_notfound += 1
+                    continue
+                row = row_map[met_name]
+                changed = False
+                if event.duration is None and pd.notna(row.get('duration')):
+                    event.duration = float(row['duration'])
+                    changed = True
+                if event.peak_frequency is None and pd.notna(row.get('peak_f')):
+                    event.peak_frequency = float(row['peak_f'])
+                    changed = True
+                if event.magnitude is None and pd.notna(row.get('mag')):
+                    event.magnitude = float(row['mag'])
+                    changed = True
+                if changed:
+                    bulk.append(event)
+
+            if bulk:
+                Event.objects.bulk_update(bulk, ['duration', 'peak_frequency', 'magnitude'], batch_size=500)
+                updated += len(bulk)
+
+        total_updated  += updated
+        total_nofile   += skipped_nofile
+        total_notfound += skipped_notfound
+        print(f"→ doplneno: {updated}, bez CSV: {skipped_nofile}, nenalezeno v CSV: {skipped_notfound}")
+
+    print(f"Backfill params hotovo: doplneno={total_updated}, bez CSV={total_nofile}, nenalezeno={total_notfound}")
+    return f"backfill_params: updated={total_updated}, nofile={total_nofile}, notfound={total_notfound}"
+
+
+def weekly_reindex_and_backfill():
+    """Jednou tydne: file_index mesic dozadu + backfill chybejicich parametru."""
+    with task_lock('weekly_reindex_and_backfill', timeout=4 * 3600) as acquired:
+        if not acquired:
+            print("weekly_reindex_and_backfill: jiz bezi, preskakuji")
+            return "skipped: already running"
+        with task_timeout(10800, 'weekly_reindex_and_backfill'):
+            now = datetime.now(timezone.utc)
+            month_ago = now - timedelta(days=30)
+
+            print(f"Weekly reindex: {month_ago.date()} – {now.date()}")
+            _file_index(date_from=month_ago, date_to=now)
+
+            print("Weekly backfill params...")
+            result = backfill_params(date_from=month_ago, date_to=now)
+
+            return f"weekly_reindex_and_backfill done: {result}"
 
 
 def generate_statistics():
     """Pre-generate statistics and cache them in CachedStats model."""
-    from collections import defaultdict
+    with task_lock('generate_statistics', timeout=1800) as acquired:
+        if not acquired:
+            print("generate_statistics: jiz bezi, preskakuji")
+            return "skipped: already running"
+        with task_timeout(1800, 'generate_statistics'):
+            return _generate_statistics()
+
+
+def _generate_statistics():
     from django.db.models import Count, Avg, Min, Max
     from django.db.models.functions import TruncDay, TruncWeek, TruncMonth, ExtractHour, ExtractWeek, ExtractYear, ExtractMonth
     from .models import CachedStats

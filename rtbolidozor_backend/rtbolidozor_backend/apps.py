@@ -28,5 +28,13 @@ class RtbolidozorBackendConfig(AppConfig):
                 )
                 print("Scheduled: run_meteor_clusterer (kazdych 15 minut)")
 
+            if not Schedule.objects.filter(func='rtbolidozor_backend.tasks.weekly_reindex_and_backfill').exists():
+                Schedule.objects.create(
+                    func='rtbolidozor_backend.tasks.weekly_reindex_and_backfill',
+                    schedule_type=Schedule.WEEKLY,
+                    repeats=-1,
+                )
+                print("Scheduled: weekly_reindex_and_backfill (jednou tydne, mesic dozadu)")
+
         except Exception as e:
             print(f"Chyba pri registraci scheduled tasku: {e}")
