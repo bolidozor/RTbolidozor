@@ -1,7 +1,7 @@
 """
 Django-Q status overview.
-Spuštění: docker exec django_q python3 /app/../rtbolidozor_tools/qstatus.py
-nebo:     docker exec django_q python3 manage.py shell < /app/../rtbolidozor_tools/qstatus.py
+Spuštění: docker exec bolidozor-worker python3 /app/../rtbolidozor_tools/qstatus.py
+nebo:     docker exec bolidozor-worker python3 manage.py shell < /app/../rtbolidozor_tools/qstatus.py
 """
 import os, sys, subprocess
 from datetime import datetime, timezone, timedelta
@@ -70,13 +70,13 @@ def schedule_type_label(t):
 header('WORKERY')
 try:
     out = subprocess.check_output(
-        ['docker', 'top', 'django_q'], stderr=subprocess.DEVNULL
+        ['docker', 'top', 'bolidozor-worker'], stderr=subprocess.DEVNULL
     ).decode()
     workers = [l for l in out.splitlines() if 'qcluster' in l]
     if workers:
-        print(f'  {GR}{B}django_q{W}  {len(workers)} procesů běží')
+        print(f'  {GR}{B}bolidozor-worker{W}  {len(workers)} procesů běží')
     else:
-        print(f'  {RE}django_q  žádné workery nenalezeny{W}')
+        print(f'  {RE}bolidozor-worker  žádné workery nenalezeny{W}')
 except Exception:
     print(f'  {YE}(docker top nedostupný — spouštíte přímo v kontejneru?){W}')
 
