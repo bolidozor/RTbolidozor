@@ -22,8 +22,8 @@ def md5Checksum(filePath):
         return m.hexdigest()
     
 def daterange(start_date, end_date):
-    """Generátor pro iteraci přes dny."""
-    for n in range(int((end_date - start_date).days) + 1):
+    """Generátor pro iteraci přes kalendářní dny, včetně obou krajních."""
+    for n in range((end_date.date() - start_date.date()).days + 1):
         yield end_date - timedelta(n)
     
 
@@ -59,7 +59,8 @@ def file_index(duration = None, date_from = None, date_to = None, check_met = Tr
 
                 new_ofiles = []
                 new_osnaps = []
-                for file in glob2.iglob(search_path):
+                # Serazeno, aby se _met.fits zpracovaly drive nez meta.csv, ktere na ne odkazuje
+                for file in sorted(glob2.iglob(search_path)):
                     try:
                         print(file)
                         name = file.split('/')[-1]
@@ -131,11 +132,10 @@ def file_index(duration = None, date_from = None, date_to = None, check_met = Tr
                             print("Meta file: ", file)
 
                             file_hash = md5Checksum(file)
-                            sfile, created = File.objects.update_or_create(name=name, defaults={'file_path': file, 'hash': file_hash, 'indexed': True, 'server': 'space'})
-                            needs_to_parse = created or (sfile.hash != file_hash)
-                            if needs_to_parse and not created:
-                                sfile.hash = file_hash
-                                sfile.save()
+                            # Puvodni hash je potreba nacist drive, nez ho update_or_create prepise
+                            old_hash = File.objects.filter(name=name).values_list('hash', flat=True).first()
+                            File.objects.update_or_create(name=name, defaults={'file_path': file, 'hash': file_hash, 'indexed': True, 'server': 'space'})
+                            needs_to_parse = old_hash != file_hash
 
                             if needs_to_parse:
                                 print("Parsing meta file: ", file)
@@ -408,7 +408,9 @@ def generate_statistics():
     for row in year_month_qs:
         year_month_map[row['yr']][row['mo'] - 1] = row['count']
 
-    year_week_map = defaultdict(lambda: [0] * 53)
+    # Index = ISO tyden 1-53 (index 0 se nepouziva). Tyden 53 maji jen nektere roky,
+    # do rocniho profilu (52 tydnu) se proto nezapocitava.
+    year_week_map = defaultdict(lambda: [0] * 54)
     for row in year_week_qs:
         year_week_map[row['yr']][row['wk']] = row['count']
 

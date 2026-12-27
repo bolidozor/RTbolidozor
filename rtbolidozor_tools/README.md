@@ -108,6 +108,6 @@ Kombinaci (stanice × mesic): 188
 
 ### Poznámka k `file_index`
 
-`file_index` doplňuje duration pouze u **nově** zaindexovaných meta.csv souborů.
+`file_index` doplňuje duration pouze u **nových nebo změněných** meta.csv souborů.
 Pokud met.fits přijde do DB až po zpracování meta.csv, duration zůstane NULL.
 `backfill_duration.py` je určen právě pro zpětné doplnění těchto případů.
