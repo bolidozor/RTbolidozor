@@ -2,7 +2,7 @@ version: '3'
 services:
   django:
     image: django:latest
-    container_name: django_app
+    container_name: bolidozor-django
     restart: unless-stopped
     build:
       context: ./rtbolidozor_backend
@@ -25,7 +25,7 @@ services:
 
   websocket:
     image: django:latest
-    container_name: websocket_app
+    container_name: bolidozor-websocket
     restart: unless-stopped
     build:
       context: ./rtbolidozor_backend
@@ -46,7 +46,7 @@ services:
 
   worker:
     image: django:latest
-    container_name: django_q
+    container_name: bolidozor-worker
     restart: unless-stopped
     build:
       context: ./rtbolidozor_backend
@@ -71,7 +71,7 @@ services:
 
   vue:
     image: node:latest
-    container_name: vue_app
+    container_name: bolidozor-vue
     restart: unless-stopped
     build:
       context: ./rtbolidozor_frontend
@@ -89,7 +89,7 @@ services:
 
   redis:
     image: redis:latest
-    container_name: redis
+    container_name: bolidozor-redis
     restart: always
     volumes:
       - /data/bolidozor/redis:/root/redis
@@ -101,7 +101,7 @@ services:
 
   db:
     image: postgres:13
-    container_name: postgres
+    container_name: bolidozor-postgres
     restart: unless-stopped
     volumes:
       - /data/bolidozor/postgres:/var/lib/postgresql/data
@@ -114,7 +114,7 @@ services:
 
   nginx:
     image: nginx:latest
-    container_name: nginx
+    container_name: bolidozor-nginx
     restart: unless-stopped
     build:
       context: ./rtbolidozor_nginx

@@ -9,7 +9,7 @@ DATE_TO="${2:-$(date -u +%Y-%m-%d)}"
 
 echo "Indexace od $DATE_FROM do $DATE_TO"
 
-docker exec django_q python3 -c "
+docker exec bolidozor-worker python3 -c "
 import django, os
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'rtbolidozor_backend.settings')
 django.setup()

@@ -4,7 +4,7 @@ Nástroje pro ruční správu indexace a detekce multibolidů.
 
 ## Automatické zpracování (django-Q)
 
-Následující tasky běží automaticky přes django-Q worker (`django_q` kontejner):
+Následující tasky běží automaticky přes django-Q worker (`bolidozor-worker` kontejner):
 
 | Task | Interval | Popis |
 |------|----------|-------|
@@ -19,7 +19,7 @@ Každý task je chráněn Redis zámkem — pokud ještě běží předchozí in
 ### Stav django-Q
 
 ```bash
-docker exec django_q python3 /tools/qstatus.py
+docker exec bolidozor-worker python3 /tools/qstatus.py
 ```
 
 ---
@@ -95,7 +95,7 @@ Zpracovává po kombinacích **stanice × měsíc**, takže průběh je viditeln
 
 ```bash
 screen -dmS backfill_duration bash -c '
-  docker exec django_q python3 /tools/backfill_duration.py 2>&1 | tee /tmp/backfill_duration.log
+  docker exec bolidozor-worker python3 /tools/backfill_duration.py 2>&1 | tee /tmp/backfill_duration.log
 '
 # Sledování průběhu:
 tail -f /tmp/backfill_duration.log
