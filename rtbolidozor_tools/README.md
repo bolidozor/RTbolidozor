@@ -10,11 +10,32 @@ Následující tasky běží automaticky přes django-Q worker (`bolidozor-worke
 |------|----------|-------|
 | `tasks.file_index` | každých 15 min | Indexace nových souborů ze /storage do DB (posledních 2 hodiny) |
 | `tasks.run_meteor_clusterer` | každých 15 min | Hledání multibolid shluků za posledních 30 dní |
-| `tasks.updateStationStatus` | každou hodinu | Aktualizace stavu stanic |
+| `tasks.updateStationStatus` | každých 15 min | Aktualizace stavu stanic (viz níže) |
 | `tasks.generate_statistics` | každou hodinu | Předgenerování statistik do cache |
 | `tasks.weekly_reindex_and_backfill` | týdně | file_index + backfill parametrů za poslední měsíc |
 
 Každý task je chráněn Redis zámkem — pokud ještě běží předchozí instance, nová se přeskočí.
+
+### Stavy stanic
+
+| Stav | Kdy nastane |
+|------|-------------|
+| `active` | poslední platný snímek je mladší než 1 den |
+| `inactive` | poslední platný snímek je starý 1 až 7 dní |
+| `offline` | poslední platný snímek je starší než 7 dní, nebo žádný není |
+| `error` | za poslední den přišlo aspoň 5 snímků a nejméně polovina z posledních 60 je prázdná nebo neúplná |
+| `pending` | nová stanice; na `active` se přepne sama po prvních platných datech |
+| `maintenance`, `retired`, `replaced` | nastavuje se jen ručně v adminu, automatika je nemění |
+
+Rozhoduje čas pozorování z názvu souboru, takže doindexování starých dat stanici neoživí.
+Když není připojené úložiště, stavy se nemění a task skončí chybou.
+
+Ruční spuštění:
+
+```bash
+docker exec bolidozor-worker python3 manage.py shell -c \
+  "from rtbolidozor_backend.tasks import updateStationStatus; print(updateStationStatus())"
+```
 
 ### Stav django-Q
 
