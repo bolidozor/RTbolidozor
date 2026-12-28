@@ -5,7 +5,7 @@
 <thead><tr><th></th><th>Task</th><th>Parameters</th><th>Started by</th><th class="number">Running for</th><th class="number">Processes</th><th class="number">Cores</th><th class="number">Memory</th></tr></thead>
 <tbody>{% for task in running %}<tr>
 <td>{% include "portal/stop.html" with kind="task" id=task.id stopping=task.stopping label="Stop" question="Stop this task?" %}</td>
-<td class="nowrap">{{ task.title }}</td><td class="text">{{ task.parameters }}</td><td>{{ task.origin }}</td>
+<td class="nowrap"><a id="log-{{ task.id }}" href="{% url 'task' task.id %}">{{ task.title }}</a></td><td class="text">{{ task.parameters }}</td><td>{{ task.origin }}</td>
 <td class="number nowrap">{{ task.lasts }}</td><td class="number">{{ task.processes }}</td>
 <td class="number">{{ task.cores|default_if_none:"" }}</td><td class="number nowrap">{{ task.memory|filesizeformat }}</td>
 </tr>{% endfor %}</tbody></table></div>

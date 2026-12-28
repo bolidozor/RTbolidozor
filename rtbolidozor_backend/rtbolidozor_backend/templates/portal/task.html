@@ -1,13 +1,55 @@
 {% extends "portal/base.html" %}
 {% block page %}
-<h1>{{ title }}</h1>
+<h1>{{ title|default:"Task" }}</h1>
 <dl>
-<dt>Result</dt><dd>{% if task.success %}<span class="good">done</span>{% else %}<span class="bad">failed</span>{% endif %}</dd>
-<dt>Parameters</dt><dd>{{ parameters|default:"none" }}</dd>
-<dt>Started by</dt><dd>{{ origin|default:"unknown" }}</dd>
-<dt>Queued</dt><dd>{{ task.started|date:"Y-m-d H:i:s" }} UTC</dd>
+{% if task %}<dt>Result</dt><dd>{% if task.success %}<span class="good">done</span>{% else %}<span class="bad">failed</span>{% endif %}</dd>
+{% else %}<dt>State</dt><dd>{% if running %}running{% else %}not running, the result is not saved{% endif %}</dd>{% endif %}
+{% if title %}<dt>Parameters</dt><dd>{{ parameters|default:"none" }}</dd>
+<dt>Started by</dt><dd>{{ origin|default:"unknown" }}</dd>{% endif %}
+{% if running %}<dt>Started</dt><dd>{{ started|date:"Y-m-d H:i:s" }} UTC</dd>{% endif %}
+{% if task %}<dt>Queued</dt><dd>{{ task.started|date:"Y-m-d H:i:s" }} UTC</dd>
 <dt>Ended</dt><dd>{{ task.stopped|date:"Y-m-d H:i:s" }} UTC</dd>
-{% if task.attempt_count > 1 %}<dt>Attempts</dt><dd>{{ task.attempt_count }}</dd>{% endif %}
+{% if task.attempt_count > 1 %}<dt>Attempts</dt><dd>{{ task.attempt_count }}</dd>{% endif %}{% endif %}
 </dl>
-<pre>{{ task.result }}</pre>
+{% if running %}{% include "portal/stop.html" with kind="task" id=pk stopping=running.stopping label="Stop" question="Stop this task?" %}{% endif %}
+{% if task %}<h2>Result</h2>
+<pre>{{ task.result }}</pre>{% endif %}
+<h2>Log</h2>
+{% if log is None and not is_live %}<p class="empty">This task has no log.</p>
+{% else %}<p class="help"><a href="{% url 'task_log' pk %}">Whole log as text</a>{% if is_live %}. <span id="status" role="status">Refreshed every 3 seconds.</span>{% endif %}</p>
+<pre class="log" id="log" tabindex="0" aria-label="Log">{{ log|default_if_none:"" }}</pre>{% endif %}
+<script>
+const log = document.getElementById('log')
+if (log) log.scrollTop = log.scrollHeight
+document.addEventListener('submit', event => {
+  const question = event.target.dataset.confirm
+  if (question && !confirm(question)) event.preventDefault()
+})
+{% if is_live %}
+const statusLine = document.getElementById('status')
+async function refresh() {
+  if (!document.hidden) {
+    try {
+      const response = await fetch('{% url "task_log" pk %}?end', {signal: AbortSignal.timeout(20000)})
+      if (response.redirected || response.status === 403 || response.headers.get('X-Task-Ended') === 'yes') { location.reload(); return }
+      if (!response.ok) throw new Error(response.status)
+      const text = await response.text()
+      if (text !== log.textContent) {
+        // Follow the end, unless somebody is reading above
+        const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40
+        log.textContent = text
+        if (atEnd) log.scrollTop = log.scrollHeight
+      }
+      statusLine.textContent = 'Refreshed every 3 seconds.'
+      statusLine.className = ''
+    } catch {
+      statusLine.textContent = 'The server does not answer, the log may be old.'
+      statusLine.className = 'bad'
+    }
+  }
+  setTimeout(refresh, 3000)
+}
+setTimeout(refresh, 3000)
+{% endif %}
+</script>
 {% endblock %}

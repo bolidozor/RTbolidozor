@@ -58,6 +58,11 @@ finished. Every staff account can start and stop tasks.
 The worker runs `manage.py worker`, which is the queue (`qcluster`) with the reports for this page. When it does not
 report, the page says so.
 
+**Logs:** the page of a task shows what the task prints, also while it runs. The worker keeps one file per task in
+`/data/task_logs` (on the server `/data/bolidozor/django/task_logs`) and copies all of them to `docker logs`. A log over
+2 MB loses its beginning. Logs are deleted after 30 days, or when the queue forgets the task: it keeps the last 250
+successful ones.
+
 ## Server
 
 `docker compose up -d --build` starts everything. Secrets are not in this public repository: they are read from

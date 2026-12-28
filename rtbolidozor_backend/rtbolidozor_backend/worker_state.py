@@ -13,6 +13,8 @@ import redis
 from django_q.exceptions import TimeoutException
 from django_q.utils import get_func_repr
 
+from . import task_logs
+
 client = redis.Redis(host='redis', port=6379, db=0, decode_responses=True, socket_timeout=3, socket_connect_timeout=3)
 
 RUNNING = 'bolidozor:running'       # hash: process -> the task it works on
@@ -99,6 +101,10 @@ def task_started(sender, func, task, **kwargs):
             'parameters': describe(task['args'], task['kwargs']), 'started': datetime.now(timezone.utc).isoformat()}))
     except Exception as e:              # the task matters more than its row on the page
         print(f'worker_state: {e}', flush=True)
+    try:
+        task_logs.begin(task['id'], f"{get_func_repr(task['func'])}({describe(task['args'], task['kwargs'])})")
+    except Exception as e:
+        print(f'task_logs: {e}', flush=True)
 
 
 def task_ended(sender, task, **kwargs):
@@ -106,6 +112,11 @@ def task_ended(sender, task, **kwargs):
     if task.get('sync'):
         return
     _current = None
+    try:
+        message = str(task.get('result')).partition(' : Traceback')[0]
+        task_logs.end('done' if task.get('success') else f'failed: {message}')
+    except Exception as e:
+        print(f'task_logs: {e}', flush=True)
     try:
         client.hdel(RUNNING, process_key())
         client.hdel(STOPS, f"task:{task['id']}")

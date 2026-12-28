@@ -5,15 +5,15 @@ from datetime import datetime, timedelta, timezone
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import OperationalError, connection, transaction
-from django.http import Http404
-from django.shortcuts import get_object_or_404, redirect, render
+from django.http import Http404, HttpResponse
+from django.shortcuts import redirect, render
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django_q.conf import Conf
 from django_q.models import OrmQ, Schedule, Task
 
-from . import jobs, worker_state
+from . import jobs, task_logs, worker_state
 from .portal_tables import TABLES
 
 
@@ -166,12 +166,38 @@ def retry(request):
     return redirect('tasks')
 
 
+def _find_task(pk):
+    """(row of a finished task, running task) with this id; a task that is tried again can be both."""
+    running = next((task for task in (worker_state.published() or {'running': []})['running'] if task['id'] == pk), None)
+    return Task.objects.filter(pk=pk).first(), running
+
+
 @staff_only
 def task(request, pk):
-    row = get_object_or_404(Task, pk=pk)
-    return render(request, 'portal/task.html', {
-        'task': row, 'title': jobs.title(row.func), 'origin': _origin(row.group), 'tables': TABLES,
-        'parameters': worker_state.describe(row.args, row.kwargs)})
+    row, running = _find_task(pk)
+    log = task_logs.read(pk, task_logs.SHOWN)
+    if not row and not running and log is None:
+        raise Http404
+    context = {'pk': pk, 'tables': TABLES, 'log': log, 'is_live': bool(running) or not row}
+    if running:
+        context |= {'title': jobs.title(running['func']), 'origin': _origin(running['group']), 'running': running,
+                    'parameters': running['parameters'], 'started': parse_datetime(running['started'])}
+    elif row:
+        context |= {'title': jobs.title(row.func), 'origin': _origin(row.group), 'task': row,
+                    'parameters': worker_state.describe(row.args, row.kwargs)}
+    return render(request, 'portal/task.html', context)
+
+
+@staff_only
+def task_log(request, pk):
+    """The whole log as text, or its end for the page, which asks again while the task runs."""
+    log = task_logs.read(pk, task_logs.SHOWN if 'end' in request.GET else None)
+    row, running = _find_task(pk)
+    if log is None and not row and not running:
+        raise Http404
+    response = HttpResponse(log or '', content_type='text/plain; charset=utf-8')
+    response['X-Task-Ended'] = 'yes' if row and not running else 'no'
+    return response
 
 
 @never_cache

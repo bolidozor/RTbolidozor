@@ -1,9 +1,11 @@
+import io
 import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import date, datetime, timedelta, timezone
 from html import unescape
@@ -15,7 +17,7 @@ from django.utils.module_loading import import_string
 from django_q.models import OrmQ, Task
 from django_q.tasks import async_task
 
-from rtbolidozor_backend import jobs, tasks, worker_agent, worker_state
+from rtbolidozor_backend import jobs, task_logs, tasks, worker_agent, worker_state
 from rtbolidozor_backend.models import BolidozorUser, Event, MultiStationEvent, Observatory, Station
 from rtbolidozor_backend.portal_tables import TABLES
 
@@ -29,7 +31,10 @@ class OwnRedis:
         self.redis = redis.Redis(host='redis', db=9, decode_responses=True)
         self.redis.flushdb()
         self.addCleanup(self.redis.flushdb)
-        for patcher in (patch.object(worker_state, 'client', self.redis),
+        logs = tempfile.TemporaryDirectory()
+        self.addCleanup(logs.cleanup)
+        self.logs = logs.name
+        for patcher in (patch.object(worker_state, 'client', self.redis), patch.object(task_logs, 'DIRECTORY', self.logs),
                         patch.object(tasks, '_redis', redis.Redis(host='redis', db=9))):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -47,7 +52,7 @@ class Pages(OwnRedis, TestCase):
 
 class AccessTest(Pages):
     def test_tasks_are_for_staff(self):
-        pages = ['/portal/tasks/', '/portal/tasks/live/', '/portal/tasks/finished/x/', '/portal/data/tasks/']
+        pages = ['/portal/tasks/', '/portal/tasks/live/', '/portal/tasks/detail/x/', '/portal/tasks/log/x/', '/portal/data/tasks/']
         actions = ['/portal/tasks/start/file_index/', '/portal/tasks/stop/', '/portal/tasks/retry/']
         self.client.logout()
         for page in pages:
@@ -180,7 +185,7 @@ class JobsPageTest(Pages):
 
     def test_result_is_escaped(self):
         Task.objects.create(id='a', name='x', func='x', started=NOW, stopped=NOW, success=False, result='<script>')
-        for page in ('/portal/tasks/', '/portal/tasks/finished/a/'):
+        for page in ('/portal/tasks/', '/portal/tasks/detail/a/'):
             self.assertContains(self.client.get(page), '&lt;script&gt;')
 
 
@@ -288,6 +293,93 @@ class StopInTaskTest(OwnRedis, SimpleTestCase):
         with tasks.task_lock('zkouska'):
             self.redis.set('task_lock_zkouska', 'other')
         self.assertEqual(self.redis.get('task_lock_zkouska'), 'other')
+
+
+class LogTest(Pages):
+    def write(self, name, text, age=0):
+        path = os.path.join(self.logs, f'{name}.log')
+        with open(path, 'w') as file:
+            file.write(text)
+        os.utime(path, (time.time() - age,) * 2)
+        return path
+
+    def test_keeps_everything_that_the_task_and_its_programs_print(self):
+        code = ("import subprocess, sys\nfrom rtbolidozor_backend import task_logs\n"
+                "print('before')\ntask_logs.begin('abc', 'work(a=1)')\nprint('from the task')\n"
+                "subprocess.run(['sh', '-c', 'echo from a program; echo an error >&2'])\n"
+                "task_logs.end('done')\nprint('after')\ntask_logs.begin('abc', 'again')\n")
+        shell = subprocess.run([sys.executable, 'manage.py', 'shell', '-v', '0', '-c', code], capture_output=True, text=True, timeout=60,
+                               env={**os.environ, 'TASK_LOGS_DIR': self.logs}, cwd=os.path.dirname(os.path.dirname(tasks.__file__)))
+        self.assertEqual(shell.stdout, 'before\nafter\n', shell.stderr)
+        lines = [re.sub(r'^--- .* UTC: ', '--- ', line) for line in task_logs.read('abc').splitlines()]
+        self.assertEqual(lines, ['--- work(a=1)', 'from the task', 'from a program', 'an error', '--- done', '--- again'])
+
+    def test_task_works_without_the_directory(self):
+        task = {'id': 'abc', 'name': 'x', 'func': 'x.work', 'args': (), 'kwargs': {}}
+        with patch.object(task_logs, 'DIRECTORY', '/proc/nothing'):
+            worker_state.task_started(None, None, task)
+            worker_state.task_ended(None, task)
+        self.assertIsNone(task_logs.read('abc'))
+
+    def test_log_of_running_and_finished_task(self):
+        self.write('abc', 'x' * task_logs.SHOWN + '\n<b>last</b>\n')
+        self.publish([{'id': 'abc', 'func': 'rtbolidozor_backend.tasks.match_gmn', 'group': 'internal:jana', 'parameters': 'nights=3',
+                       'started': NOW.isoformat(), 'processes': 1, 'memory': 1, 'cores': 1, 'stopping': False}])
+        self.assertContains(self.client.get('/portal/tasks/live/'), 'href="/portal/tasks/detail/abc/"')
+        page = self.client.get('/portal/tasks/detail/abc/')
+        self.assertContains(page, '&lt;b&gt;last&lt;/b&gt;')
+        self.assertContains(page, 'nights=3')
+        self.assertContains(page, '/portal/tasks/stop/')
+        end, whole = self.client.get('/portal/tasks/log/abc/?end'), self.client.get('/portal/tasks/log/abc/')
+        self.assertEqual((end.content, end['X-Task-Ended']), (b'<b>last</b>\n', 'no'))
+        self.assertEqual(len(whole.content), task_logs.SHOWN + 13)
+        self.assertTrue(whole['Content-Type'].startswith('text/plain'))
+
+        self.publish()
+        self.assertContains(self.client.get('/portal/tasks/detail/abc/'), 'the result is not saved')
+        Task.objects.create(id='abc', name='x', func='x', started=NOW, stopped=NOW, success=True, result='3 nights')
+        self.assertEqual(self.client.get('/portal/tasks/log/abc/')['X-Task-Ended'], 'yes')
+        self.assertContains(self.client.get('/portal/tasks/detail/abc/'), '3 nights')
+        os.remove(os.path.join(self.logs, 'abc.log'))
+        self.assertContains(self.client.get('/portal/tasks/detail/abc/'), 'This task has no log')
+
+    def test_only_logs_can_be_read(self):
+        for name in ('nothing', '..', 'a.b', '%2e%2e%2fsecret', 'x' * 65):
+            for page in ('log', 'detail'):
+                self.assertEqual(self.client.get(f'/portal/tasks/{page}/{name}/').status_code, 404, name)
+
+    def test_keeper_copies_shortens_and_cleans(self):
+        self.write('old', 'before the start\n')
+        output = io.BytesIO()
+        keeper = task_logs.Keeper(output)
+        keeper.cleaned = time.monotonic()
+        keeper.tick()
+        self.assertEqual(output.getvalue(), b'')
+        with open(self.write('new', ''), 'a') as file:
+            file.write('one\n')
+            file.flush()
+            keeper.tick()
+            keeper.tick()
+            self.assertEqual(output.getvalue(), b'one\n')
+            with patch.object(task_logs, 'MAX_SIZE', 100), patch.object(task_logs, 'KEPT_SIZE', 25):
+                file.write('0123456789\n' * 10)
+                file.flush()
+                keeper.tick()
+            self.assertEqual(task_logs.read('new'), '--- The beginning is not kept.\n' + '0123456789\n' * 2)
+            file.write('two\n')
+            file.flush()
+            keeper.tick()
+        self.assertTrue(task_logs.read('new').endswith('9\ntwo\n'))
+        self.assertTrue(output.getvalue().endswith(b'9\ntwo\n'))
+
+    def test_old_logs_are_deleted(self):
+        day = 86400
+        for name, age in (('forgotten', day), ('running', 60), ('known', day), ('ancient', 31 * day)):
+            self.write(name, 'x', age)
+        for name in ('known', 'ancient'):
+            Task.objects.create(id=name, name='x', func='x', started=NOW, stopped=NOW, success=False)
+        task_logs.Keeper(io.BytesIO()).clean()
+        self.assertEqual(sorted(os.listdir(self.logs)), ['known.log', 'running.log'])
 
 
 class AgentTest(OwnRedis, TestCase):

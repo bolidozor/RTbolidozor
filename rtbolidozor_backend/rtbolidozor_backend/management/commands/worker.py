@@ -4,6 +4,7 @@ from django.core.management.base import BaseCommand
 from django.db import connections
 from django_q.cluster import Cluster
 
+from rtbolidozor_backend.task_logs import Keeper
 from rtbolidozor_backend.worker_agent import Agent
 
 
@@ -14,14 +15,17 @@ class Command(BaseCommand):
         connections.close_all()         # the processes of the queue must not inherit a connection
         cluster = Cluster()
         cluster.start()
-        agent, last_error = None, None
+        parts = {'agent': lambda: Agent(cluster.sentinel.pid), 'logs': Keeper}
+        working, last_errors = {}, {}
         while cluster.sentinel.is_alive():
-            try:
-                agent = agent or Agent(cluster.sentinel.pid)
-                agent.tick()
-                last_error = None
-            except Exception as e:      # the queue has to run even without the reports
-                if str(e) != last_error:
-                    traceback.print_exc()
-                last_error = str(e)
+            for name, make in parts.items():
+                try:
+                    if name not in working:
+                        working[name] = make()
+                    working[name].tick()
+                    last_errors.pop(name, None)
+                except Exception as e:      # the queue has to run even without the reports
+                    if str(e) != last_errors.get(name):
+                        traceback.print_exc()
+                    last_errors[name] = str(e)
             cluster.sentinel.join(2)
