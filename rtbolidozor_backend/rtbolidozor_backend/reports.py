@@ -4,10 +4,12 @@ Balicek je slozka <rok>/<mesic>/<id multibolidu>/ v REPORTS_DIR na ulozisti: rep
 hlavy tremi metodami a obrazky spektrogramu kazde stanice. Ven ho dava nginx serveru spolu
 s ostatnimi daty. Pocita se predem na pozadi (tasks.make_reports) a da se kdykoliv vyrobit znovu.
 """
+import glob
 import hashlib
 import json
 import os
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -30,6 +32,8 @@ STATE_KEY = 'reports'
 SEARCH_BEFORE, SEARCH_SECONDS = .5, 8.0     # hlava byva 1 az 2 s po zacatku nahravky
 SAME_METEOR = .7                            # [s] nejvetsi rozdil odrazu mezi stanicemi
 SHIFTS = -400.0, 3500.0                     # [Hz] rozsah obrazku
+SETTLED = timedelta(minutes=15)              # prepocet zapise zmenu az po case, ktery u ni ma
+TRY_AGAIN = timedelta(days=1)               # za jak dlouho zkusit znovu balicek, ktery se nepovedl
 AFTER = .25                                 # [s] stopy za prusecikem s nosnou
 DECIBELS = 3.0, 25.0
 PICTURE_STEP = 36
@@ -293,9 +297,11 @@ def make(multibolid):
     events, match = _events(multibolid), _match(multibolid)
     timings = _timings(events)
     target = os.path.join(REPORTS_DIR, directory(multibolid))
+    report = os.path.join(target, 'report.json')
     try:
-        with open(os.path.join(target, 'report.json'), encoding='utf-8') as f:
+        with open(report, encoding='utf-8') as f:
             if json.load(f)['inputs'] == _fingerprint(multibolid, events, timings, match):
+                os.utime(report)        # zkontrolovany, viz _waiting
                 return False
     except (OSError, ValueError, KeyError):
         pass
@@ -308,61 +314,120 @@ def make(multibolid):
     def save(path):
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(content, f, ensure_ascii=False, separators=(',', ':'))
-    _write(os.path.join(target, 'report.json'), save)      # posledni: bez nej web balicek neukaze
+    _write(report, save)        # posledni: bez nej web balicek neukaze
+    for name in os.listdir(target):     # po stanicich, ktere uz k multibolidu nepatri
+        if name.endswith('.webp') and name not in files:
+            os.remove(os.path.join(target, name))
     return True
 
 
 # --- co je potreba vyrobit -------------------------------------------------------------
 
+def _packages():
+    """{slozka balicku: cas posledni kontroly, nebo None u nedokonceneho}"""
+    found = {}
+    for path in glob.glob(os.path.join(REPORTS_DIR, '[0-9]' * 4, '[0-9]' * 2, '*-*-*-*-*')):
+        try:
+            uuid.UUID(os.path.basename(path))
+        except ValueError:      # cizi slozka
+            continue
+        try:
+            made = datetime.fromtimestamp(os.stat(os.path.join(path, 'report.json')).st_mtime, timezone.utc)
+        except OSError:
+            made = None
+        found[os.path.relpath(path, REPORTS_DIR)] = made
+    return found
+
+
+def _remove(name):
+    """Smaze jeden balicek; soubory, ktere nevyrobil make, necha byt."""
+    path = os.path.join(REPORTS_DIR, name)
+    for file in sorted(os.listdir(path)):
+        if file == 'report.json' or file.endswith(('.webp', '.part')):
+            os.remove(os.path.join(path, file))
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+
+def _remove_cancelled(packages):
+    """Smaze balicky zrusenych multibolidu a ty, ktere po posunu casu patri do jineho mesice."""
+    removed = 0
+    multibolids = MultiStationEvent.objects.only('pk', 'timestamp', 'status').in_bulk(
+        [os.path.basename(name) for name in packages])
+    known = {str(pk): m for pk, m in multibolids.items()}
+    for name in list(packages):
+        multibolid = known.get(os.path.basename(name))
+        if multibolid and (multibolid.status == 'cancelled' or directory(multibolid) != name):
+            _remove(name)
+            del packages[name]
+            removed += 1
+    return removed
+
+
+def _waiting(packages, matches, state, now):
+    """Multibolidy bez balicku nebo zmenene od jeho posledni kontroly, od nejnovejsich."""
+    since = datetime.fromisoformat(state['since'])
+    result = []
+    for m in MultiStationEvent.objects.filter(status='precise').only('pk', 'timestamp', 'changed_at').order_by(
+            '-timestamp'):
+        key = str(m.pk)
+        needed = max(since, m.changed_at + SETTLED) if m.changed_at else since
+        failed = state['failed'].get(key)
+        if failed:
+            failed = datetime.fromisoformat(failed)
+            if now - failed < TRY_AGAIN and failed > needed:
+                continue
+        checked = packages.get(directory(m))
+        if checked is None or checked < needed or state['matches'].get(key) != matches.get(key):
+            result.append(m.pk)
+    return result
+
+
 def make_recent(budget=1500, now=None):
-    """Nejdriv nove a zmenene multibolidy, ve zbylem case starsi od nejnovejsich."""
+    """Smaze balicky zrusenych multibolidu a vyrobi chybejici a zmenene, od nejnovejsich."""
     if not os.path.isdir(STORAGE_PROOF):
         raise RuntimeError(f'{STORAGE_PROOF} neexistuje, uloziste neni pripojene')
     now = now or datetime.now(timezone.utc)
     began = time.monotonic()
-    row, _ = CachedStats.objects.get_or_create(key=STATE_KEY, defaults={
-        'data': {'changed': (now - timedelta(hours=1)).isoformat(), 'history': now.isoformat()}})
-    counts = {'made': 0, 'unchanged': 0, 'failed': 0}
-    ready = MultiStationEvent.objects.filter(status='precise')
+    row, _ = CachedStats.objects.get_or_create(key=STATE_KEY, defaults={'data': {}})
+    # Po zmene VERSION plati za zastarale vsechno, co vzniklo driv
+    new_version = row.data.get('version', VERSION) != VERSION
+    row.data = {'version': VERSION,
+                'since': now.isoformat() if new_version else row.data.get('since', '2000-01-01T00:00:00+00:00'),
+                'matches': row.data.get('matches', {}), 'failed': row.data.get('failed', {})}
+    row.save()
+    # Stejne poradi jako v _match: plati prvni
+    matches = {}
+    for pk, inputs in GmnMatch.objects.filter(multibolid__status='precise').exclude(grade='candidate').order_by(
+            '-stations', 'pk').values_list('multibolid', 'inputs'):
+        matches.setdefault(str(pk), inputs)
 
-    def process(pk):
-        try:
-            multibolid = ready.get(pk=pk)
-        except MultiStationEvent.DoesNotExist:      # mezitim zruseny
-            return
+    packages = _packages()
+    counts = {'made': 0, 'unchanged': 0, 'failed': 0, 'removed': _remove_cancelled(packages)}
+    waiting = _waiting(packages, matches, row.data, now)
+    done = 0
+    for pk in waiting:
+        if time.monotonic() - began >= budget:
+            break
+        done += 1
+        key = str(pk)
+        multibolid = MultiStationEvent.objects.filter(pk=pk, status='precise').first()
+        if not multibolid:      # mezitim zruseny
+            continue
         try:
             counts['made' if make(multibolid) else 'unchanged'] += 1
+            row.data['failed'].pop(key, None)
         except Exception as e:
             if not os.path.isdir(STORAGE_PROOF):
                 raise
             counts['failed'] += 1
+            row.data['failed'][key] = datetime.now(timezone.utc).isoformat()
             print(f'Report {pk}: {type(e).__name__}: {e}', flush=True)
-
-    def in_time():
-        return time.monotonic() - began < budget
-
-    since = datetime.fromisoformat(row.data['changed'])
-    changed = {}
-    for pk, at in ready.filter(changed_at__gte=since).values_list('pk', 'changed_at'):
-        changed[pk] = at
-    for pk, at in GmnMatch.objects.filter(changed_at__gte=since, multibolid__status='precise').exclude(
-            grade='candidate').values_list('multibolid', 'changed_at'):
-        changed[pk] = max(at, changed.get(pk, at))
-    for pk, at in sorted(changed.items(), key=lambda c: c[1]):
-        if not in_time():
-            break
-        process(pk)
-        row.data['changed'] = at.isoformat()
+        if key in matches:
+            row.data['matches'][key] = matches[key]
+        else:
+            row.data['matches'].pop(key, None)
         row.save()
-    while in_time():
-        older = list(ready.filter(timestamp__lt=datetime.fromisoformat(row.data['history'])).order_by(
-            '-timestamp').values_list('pk', 'timestamp')[:20])
-        if not older:
-            break
-        for pk, when in older:
-            if not in_time():
-                break
-            process(pk)
-            row.data['history'] = when.isoformat()
-            row.save()
-    return {**counts, 'history': row.data['history']}
+    return {**counts, 'waiting': len(waiting) - done}

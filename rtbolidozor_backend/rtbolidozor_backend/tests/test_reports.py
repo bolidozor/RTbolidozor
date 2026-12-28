@@ -12,8 +12,8 @@ from django.test import SimpleTestCase, TestCase
 
 from rtbolidozor_backend import head_echo, reports, tasks
 from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET, RATE
-from rtbolidozor_backend.models import (CachedStats, Event, File, MultiStationEvent, Observatory, RecordingTime,
-                                        Station)
+from rtbolidozor_backend.models import (CachedStats, Event, File, GmnMatch, GmnTrajectory, MultiStationEvent,
+                                        Observatory, RecordingTime, Station)
 
 T0 = datetime(2026, 12, 12, 0, 54, 41, tzinfo=timezone.utc)
 
@@ -116,6 +116,9 @@ class PackageTest(TestCase):
 
         RecordingTime.objects.filter(station='AAA-R1').update(correction=.01)
         self.assertTrue(reports.make(multibolid))
+        multibolid.events.remove(multibolid.events.get(station='CCC-R1'))
+        self.assertTrue(reports.make(multibolid))
+        self.assertFalse([name for name in os.listdir(folder) if name.startswith('CCC')])
 
     def test_missing_recordings_leave_the_station_without_pictures(self):
         multibolid = self.multibolid()
@@ -125,28 +128,78 @@ class PackageTest(TestCase):
         reports.make(multibolid)
         self.assertEqual([bool(s['pictures']) for s in self.read(multibolid)['stations']], [False, True, False])
 
-    def test_new_ones_first_then_history_from_the_newest(self):
-        now = T0 + timedelta(days=10)
+    def run_recent(self, **options):
+        """Pusti make_recent s nahradou za mereni; vraci (pocty, udelane multibolidy)."""
+        made = []
+
+        def make(multibolid):
+            made.append(multibolid.pk)
+            folder = os.path.join(self.target, reports.directory(multibolid))
+            os.makedirs(folder, exist_ok=True)
+            for name in ('report.json', 'AAA-R1_iq.webp'):
+                with open(os.path.join(folder, name), 'w') as f:
+                    f.write('{}')
+            return True
+        with patch.object(reports, 'make', make):
+            return reports.make_recent(**options), made
+
+    def test_newest_first_also_among_changed_ones(self):
         old = [self.multibolid(T0 - timedelta(days=d)) for d in (2, 1, 3)]
         self.multibolid(T0 - timedelta(days=4), status='preliminary')
-        made = []
-        with patch.object(reports, 'make', lambda m: made.append(m.pk) or True):
-            reports.make_recent(now=now)
-            self.assertEqual(made, [old[1].pk, old[0].pk, old[2].pk])
-            made.clear()
-            self.assertEqual(reports.make_recent(now=now)['made'], 0)
-            MultiStationEvent.objects.filter(pk=old[0].pk).update(changed_at=now)
-            reports.make_recent(now=now)
-            self.assertEqual(made, [old[0].pk])
+        self.assertEqual(self.run_recent()[1], [old[1].pk, old[0].pk, old[2].pk])
+        self.assertEqual(self.run_recent()[1], [])
+        now = datetime.now(timezone.utc)
+        MultiStationEvent.objects.filter(pk__in=[old[2].pk, old[0].pk]).update(changed_at=now)
+        self.assertEqual(self.run_recent()[1], [old[0].pk, old[2].pk])
 
-    def test_history_continues_where_it_stopped_and_survives_a_failure(self):
+    def test_what_did_not_fit_waits_and_a_failure_is_not_repeated_at_once(self):
         events = [self.multibolid(T0 - timedelta(days=d)) for d in range(3)]
-        with patch.object(reports, 'make', side_effect=[ValueError('spatny soubor'), True, True]):
-            with patch.object(reports.time, 'monotonic', side_effect=[0, 0, 0, 2000, 2000]):
-                counts = reports.make_recent(budget=1000, now=T0 + timedelta(days=1))
-            self.assertEqual((counts['made'], counts['failed']), (0, 1))
-            self.assertEqual(datetime.fromisoformat(CachedStats.objects.get(key='reports').data['history']), events[0].timestamp)
-            self.assertEqual(reports.make_recent(now=T0 + timedelta(days=1))['made'], 2)
+        with patch.object(reports, 'make', side_effect=ValueError('spatny soubor')), \
+                patch.object(reports.time, 'monotonic', side_effect=[0, 0, 2000]):
+            counts = reports.make_recent(budget=1000)
+        self.assertEqual((counts['made'], counts['failed'], counts['waiting']), (0, 1, 2))
+        self.assertEqual(self.run_recent()[1], [events[1].pk, events[2].pk])
+        later = datetime.now(timezone.utc) + timedelta(days=2)
+        self.assertEqual(self.run_recent(now=later)[1], [events[0].pk])
+        self.assertEqual(CachedStats.objects.get(key='reports').data['failed'], {})
+
+    def test_change_of_the_match_or_version_makes_it_again(self):
+        multibolid, other = self.multibolid(), self.multibolid(T0 - timedelta(days=1))
+        self.run_recent()
+        trajectory = GmnTrajectory.objects.create(
+            identifier='t', time=T0, begin_latitude=48, begin_longitude=12, begin_height=100, end_latitude=48,
+            end_longitude=12.5, end_height=90, initial_speed=60, average_speed=59, length=40, cameras=3)
+        GmnMatch.objects.create(trajectory=trajectory, multibolid=multibolid, grade='confirmed', stations=3,
+                                inputs='a', outside_optical=False)
+        self.assertEqual(self.run_recent()[1], [multibolid.pk])
+        self.assertEqual(self.run_recent()[1], [])
+        GmnMatch.objects.update(inputs='b')
+        self.assertEqual(self.run_recent()[1], [multibolid.pk])
+        trajectory.delete()     # GMN tuhle drahu uz nema
+        self.assertEqual(self.run_recent()[1], [multibolid.pk])
+        self.assertEqual(self.run_recent()[1], [])
+        with patch.object(reports, 'VERSION', reports.VERSION + 1):
+            self.assertEqual(self.run_recent()[1], [multibolid.pk, other.pk])
+            self.assertEqual(self.run_recent()[1], [])
+
+    def test_cancelled_and_moved_packages_are_removed(self):
+        cancelled, moved, kept = [self.multibolid(T0 - timedelta(days=d)) for d in range(3)]
+        self.run_recent()
+        foreign = os.path.join(self.target, '2026/12/poznamky.txt')
+        open(foreign, 'w').close()
+        other = os.path.join(self.target, '2026/12/moje-dalsi-slozka-s-necim-jinym')
+        os.mkdir(other)
+        before = {m.pk: os.path.join(self.target, reports.directory(m)) for m in (cancelled, moved, kept)}
+        MultiStationEvent.objects.filter(pk=cancelled.pk).update(status='cancelled')
+        MultiStationEvent.objects.filter(pk=moved.pk).update(timestamp=T0 - timedelta(days=20))
+        counts, made = self.run_recent()
+        self.assertEqual((counts['removed'], made), (2, [moved.pk]))
+        self.assertEqual([os.path.exists(before[m.pk]) for m in (cancelled, moved, kept)], [False, False, True])
+        self.assertTrue(os.path.exists(foreign) and os.path.exists(other))
+        self.assertIsNone(reports.link(cancelled))
+
+        MultiStationEvent.objects.filter(pk=cancelled.pk).update(status='precise')      # ozil
+        self.assertEqual(self.run_recent()[1], [cancelled.pk])
 
     def test_nothing_is_written_without_the_storage(self):
         self.multibolid()

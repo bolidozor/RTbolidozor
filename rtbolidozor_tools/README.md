@@ -125,15 +125,17 @@ stanice, dohromady asi 100 KB. Na webu jsou na stejné adrese, dává je nginx s
 Ozvěna hlavy se hledá přímo v `raws.fits` bez znalosti dráhy (`head_echo.py`). Měří se sklon poklesu kmitočtu
 a čas, kdy protne nosnou. Rychlost v km/s se počítá jen u meteorů spárovaných s GMN.
 
-Dělají se jen multibolidy ve stavu `precise`, nejdřív nové a změněné, pak historie od nejnovějších. Jeden trvá
-asi 25 s, běží jeden proces s nízkou prioritou. Kam až historie došla, je v `CachedStats` pod klíčem `reports`.
-Smazaný balíček se sám znovu neudělá; ručně:
+Dělají se jen multibolidy ve stavu `precise`, vždy od nejnovějších: ty, které balíček nemají, a ty, kterým se od
+jeho poslední kontroly změnily nahrávky nebo shoda s GMN. Balíček zrušeného multibolidu se smaže. Jeden report
+trvá asi 25 s, běží jeden proces s nízkou prioritou. Smazaný balíček se udělá znovu sám. Když se některý
+nepovede, zkusí se znovu po dni nebo po změně multibolidu. Kolik jich ještě čeká, je ve výsledku úlohy
+(`waiting`). Ručně:
 
 ```bash
-docker exec bolidozor-worker python3 manage.py shell -c "from rtbolidozor_backend.reports import *; print(make(MultiStationEvent.objects.get(pk='<id>')))"
+docker exec bolidozor-worker python3 manage.py make_reports --budget 60
 ```
 
-Všechno znovu, například po změně výpočtu: zvýšit `VERSION` v `reports.py` a smazat řádek `reports` v `CachedStats`.
+Všechno znovu, po změně výpočtu: zvýšit `VERSION` v `reports.py`.
 
 ### Oprava začátků starých snímků
 
