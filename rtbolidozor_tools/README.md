@@ -74,7 +74,8 @@ docker exec bolidozor-worker python3 manage.py shell -c \
 ### Multibolidy
 
 Multibolid jsou aspoň tři stanice, jejichž záznamy začaly do 2 s od sebe, a aspoň jeden je delší než 3 s.
-Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené období přepočítá a adresy zůstávají.
+Když meteor na třech stanicích potvrdí i dráha z GMN (stupeň `confirmed` nebo `probable`, viz níže), stačí
+i kratší záznamy. Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené období přepočítá a adresy zůstávají.
 
 | Stav | Význam |
 |------|-------------|
@@ -108,6 +109,8 @@ Ruční spuštění:
 ```bash
 docker exec bolidozor-worker python3 manage.py shell -c "from rtbolidozor_backend.tasks import match_gmn; print(match_gmn())"
 ```
+
+Všechny noci od zvoleného data znovu: `match_gmn(since='2026-10-21')`.
 
 ### Oprava začátků starých snímků
 

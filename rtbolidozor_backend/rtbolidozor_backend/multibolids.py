@@ -10,7 +10,7 @@ from django.db import connection, transaction
 from django.db.models import Max, Min, Prefetch
 
 from .metadata import combine
-from .models import CachedStats, Event, MultiStationEvent
+from .models import CachedStats, Event, GmnRecording, MultiStationEvent
 
 MIN_STATIONS = 3
 MAX_SPREAD = 2.0            # [s] mezi prvnim a poslednim zacatkem; u srpnovych shod s GMN nejvys 1,92 s
@@ -19,6 +19,8 @@ MIN_LONGEST = 3.0           # [s] aspon jeden zaznam musi byt delsi, kratkych je
 MARGIN = timedelta(seconds=30)
 CALIBRATED = ('gps', 'gps_interp', 'ntp')
 TIMED = CALIBRATED + ('estimate',)
+
+GMN_GRADES = ('confirmed', 'probable')     # tyhle shody s kamerami staci i bez dlouheho zaznamu
 
 LOCK_KEY = 0x626f6c69       # pg_advisory_xact_lock, spolecny pro vsechny ulohy
 CHANCE_SHIFTS = (3, 7, 11)  # [min]
@@ -67,6 +69,21 @@ def _group_chunk(events):
 
 def _timed_events(start, end):
     return Event.objects.filter(time_source__in=TIMED, corrected_start_time__range=(start, end)).defer('metadata')
+
+
+def _add_gmn_groups(groups, events):
+    """Prida meteory potvrzene drahou z GMN, ktere obycejne pravidlo nenaslo, protoze jsou kratke."""
+    matches = defaultdict(list)
+    for match, event_id in GmnRecording.objects.filter(
+            event__in=list(events), match__grade__in=GMN_GRADES).order_by(
+            'event__corrected_start_time', 'event').values_list('match', 'event'):
+        matches[match].append(event_id)
+    used = {event_id for group in groups for event_id in group}
+    for _, group in sorted(matches.items(), key=lambda m: (-len(m[1]), m[0])):
+        # Zaznam patri nejvys do jednoho multibolidu
+        if len(group) >= MIN_STATIONS and used.isdisjoint(group):
+            groups.append(group)
+            used.update(group)
 
 
 def _match_old(groups, old):
@@ -124,6 +141,7 @@ def recompute(start, end):
 
         groups = [[e[3] for e in group] for group in group_events(
             [(e.corrected_start_time.timestamp(), e.station_id, e.duration, e.pk) for e in events.values()])]
+        _add_gmn_groups(groups, events)
         matched = _match_old(groups, old)
         kept = set()
         for i, group in enumerate(groups):

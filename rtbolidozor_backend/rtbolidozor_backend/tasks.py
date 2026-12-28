@@ -2,7 +2,7 @@
 from django_q.tasks import async_task
 import time
 import signal
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from collections import defaultdict
 from contextlib import contextmanager
 import glob2
@@ -282,13 +282,16 @@ def check_time_calibration(day=None):
     return "skipped: calibrate_time is running"
 
 
-def match_gmn():
-    """Kazdych 6 hodin: sparuje posledni noci (a zmenene starsi) s drahami z GMN."""
+def match_gmn(since=None):
+    """Kazdych 6 hodin: sparuje posledni noci (a zmenene starsi) s drahami z GMN.
+
+    Rucne jde se since='2026-10-21' sparovat znovu vsechny noci od tohoto data.
+    """
     with task_lock('match_gmn', timeout=3600) as acquired:
         if not acquired:
             return "skipped: already running"
         with task_timeout(3300, 'match_gmn'):
-            return gmn.match_recent()
+            return gmn.match_recent(since=since and date.fromisoformat(since))
 
 
 def run_meteor_clusterer():

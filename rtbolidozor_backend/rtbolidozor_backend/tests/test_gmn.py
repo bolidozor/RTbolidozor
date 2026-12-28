@@ -80,7 +80,7 @@ class MatchTest(TestCase):
                 identifier=name, name=name, location='', latitude=latitude, longitude=longitude, altitude=altitude)
             Station.objects.create(identifier=name, name=name, observatory=observatory)
 
-    def recording(self, station, t, delay=-1.5, late=0.0, speed_ratio=None, seed=1):
+    def recording(self, station, t, delay=-1.5, late=0.0, speed_ratio=None, seed=1, duration=5):
         """Nahravka, ktera zacne delay sekund pred odrazem; se speed_ratio obsahuje ozvenu hlavy."""
         r = reflection(t, PLACES[station])
         start = r.time + late + delay
@@ -104,7 +104,7 @@ class MatchTest(TestCase):
         start_ms = round(start * 1000)
         RecordingTime.objects.create(name=name, station_id=station, start_ms=start_ms, samples=samples if speed_ratio else 0,
                                      correction=start - start_ms / 1000, sample_rate=RATE, source='gps')
-        return Event.objects.create(met_file=met, station_id=station, obs_start_time=T0, duration=5, time_source='gps',
+        return Event.objects.create(met_file=met, station_id=station, obs_start_time=T0, duration=duration, time_source='gps',
                                     corrected_start_time=datetime.fromtimestamp(start, timezone.utc))
 
     def test_measured_speed_confirms_match(self):
@@ -140,6 +140,62 @@ class MatchTest(TestCase):
         self.recording('ZEBRAK-R5', t, delay=-1)
         gmn.match_night(NIGHT, [t])
         self.assertEqual((GmnMatch.objects.get().grade, GmnMatch.objects.get().stations), ('probable', 3))
+
+    def test_short_recordings_seen_by_cameras_make_a_multibolid(self):
+        t, period = trajectory(), (T0 - timedelta(minutes=5), T0 + timedelta(minutes=5))
+        for station in ('DDMTREBIC-R4', 'JHSPILKA-R1'):
+            self.recording(station, t, duration=1)
+        multibolids.recompute(*period)
+        gmn.match_night(NIGHT, [t])
+        self.assertFalse(MultiStationEvent.objects.exists())        # dve stanice nestaci
+
+        self.recording('FLZ-R0', t, duration=2.4)
+        multibolids.recompute(*period)
+        self.assertFalse(MultiStationEvent.objects.exists())
+        gmn.match_night(NIGHT, [t])
+        multibolid = MultiStationEvent.objects.get()
+        self.assertEqual((multibolid.status, multibolid.events.count()), ('precise', 3))
+        self.assertEqual(GmnMatch.objects.get().multibolid, multibolid)
+        self.assertEqual(self.client.get('/api/v1/multiStationEvent/?gmn=1').json()['count'], 1)
+
+        # Dalsi prepocty ani parovani nic nezmeni
+        self.assertEqual(multibolids.recompute(*period)['unchanged'], 1)
+        with patch('rtbolidozor_backend.gmn.recompute') as again:
+            gmn.match_night(NIGHT, [t])
+            again.assert_not_called()
+
+        # Bez shody zmizi, a kdyz se shoda vrati, ma stejnou adresu
+        other = trajectory(identifier='other', when=T0 + timedelta(hours=1))
+        gmn.match_night(NIGHT, [other])
+        multibolid.refresh_from_db()
+        self.assertEqual(multibolid.status, 'cancelled')
+        gmn.match_night(NIGHT, [t])
+        self.assertEqual(GmnMatch.objects.get().multibolid, multibolid)
+        self.assertEqual(MultiStationEvent.objects.get().status, 'precise')
+
+        # S dlouhym zaznamem plati obycejne pravidlo i bez shody
+        Event.objects.filter(station_id='FLZ-R0').update(duration=5)
+        gmn.match_night(NIGHT, [other])
+        multibolids.recompute(*period)
+        self.assertEqual(MultiStationEvent.objects.get().status, 'precise')
+
+    def test_match_with_a_missing_multibolid_is_repaired(self):
+        t = trajectory()
+        for station in ('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0'):
+            self.recording(station, t, duration=1)
+        with patch('rtbolidozor_backend.gmn._update_multibolids'):      # shody z doby pred timto pravidlem
+            gmn.match_night(NIGHT, [t])
+        self.assertIsNone(GmnMatch.objects.get().multibolid)
+        gmn.match_night(NIGHT, [t])
+        self.assertIsNotNone(GmnMatch.objects.get().multibolid)
+
+    def test_ordinary_multibolid_is_linked_and_not_doubled(self):
+        t = trajectory()
+        for station in ('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0', 'ZEBRAK-R5'):
+            self.recording(station, t, duration=5 if station == 'FLZ-R0' else 1)
+        multibolids.recompute(T0 - timedelta(minutes=5), T0 + timedelta(minutes=5))
+        gmn.match_night(NIGHT, [t])
+        self.assertEqual(GmnMatch.objects.get().multibolid, MultiStationEvent.objects.get())
 
     def test_api_shows_only_good_matches(self):
         good, weak = trajectory(), trajectory(identifier='weak', when=T0 + timedelta(minutes=10), shower='...')
@@ -190,6 +246,7 @@ class MatchTest(TestCase):
         with patch('rtbolidozor_backend.gmn._fetch', side_effect=lambda url, path=None: pages[url]):
             result = gmn.match_recent(now=now)
             self.assertEqual(result['2026-08-12']['probable'], 1)
+            self.assertEqual(list(gmn.match_recent(now=now, since=date(2026, 8, 11))), ['2026-08-12', '2026-08-11'])
             self.assertIn('2026-08-12', CachedStats.objects.get(key='gmn_nights').data)
             # Prazdny soubor shody nesmaze
             pages[gmn.DAILY_URL + name] = ''

@@ -21,7 +21,7 @@ from .gmn_doppler import cut_out, measure_head
 from .gmn_geometry import Trajectory, doppler, parse_summary, reflection, without_duplicates
 from .models import (CachedStats, Event, GmnMatch, GmnRecording, GmnTrajectory, MultiStationEvent,
                      RecordingTime, Station)
-from .multibolids import CALIBRATED
+from .multibolids import CALIBRATED, GMN_GRADES, recompute
 
 DAILY_URL = 'https://globalmeteornetwork.org/data/traj_summary_data/daily/'
 CACHE_DIR = os.environ.get('GMN_CACHE_DIR', '/tmp/gmn')
@@ -250,6 +250,36 @@ def save_match(trajectory, reflections, found, places):
     return result
 
 
+def _shown_matches(start, end):
+    """{draha: (otisk vstupu, zaznamy)} shod, ktere samy staci na multibolid."""
+    recordings = defaultdict(set)
+    inputs = {}
+    for trajectory, text, event in GmnRecording.objects.filter(
+            match__grade__in=GMN_GRADES, match__trajectory__time__gte=start, match__trajectory__time__lt=end,
+    ).values_list('match', 'match__inputs', 'event'):
+        recordings[trajectory].add(event)
+        inputs[trajectory] = text
+    return {t: (inputs[t], events) for t, events in recordings.items()}
+
+
+def _update_multibolids(before, after):
+    """Zalozi nebo zrusi multibolidy, ktere stoji jen na shode s GMN, a propoji je se shodami."""
+    missing = set(GmnMatch.objects.filter(pk__in=list(after), multibolid=None).values_list('pk', flat=True))
+    for trajectory in sorted(before.keys() | after.keys()):
+        if before.get(trajectory) == after.get(trajectory) and trajectory not in missing:
+            continue
+        ids = before.get(trajectory, ('', set()))[1] | after.get(trajectory, ('', set()))[1]
+        times = [t for t in Event.objects.filter(pk__in=ids).values_list('corrected_start_time', flat=True) if t]
+        if times:
+            recompute(min(times), max(times))
+        match = GmnMatch.objects.filter(pk=trajectory).first()
+        if match:
+            multibolid = _find_multibolid(match.recordings.values_list('event', flat=True))
+            if multibolid != match.multibolid_id:
+                match.multibolid_id = multibolid
+                match.save()
+
+
 def match_night(night, trajectories, places=None):
     """Sparuje jednu noc a smaze shody, ktere uz neplati. Vraci pocty."""
     places = places or receivers()
@@ -261,7 +291,7 @@ def match_night(night, trajectories, places=None):
     computed = [(t, reflections) for t, reflections in computed if len(reflections) >= MIN_STATIONS]
 
     counts = {'trajectories': len(trajectories), 'reflected': len(computed), 'confirmed': 0, 'probable': 0, 'candidate': 0}
-    kept = []
+    kept, before = [], _shown_matches(start, end)
     for t, reflections in computed:
         found = recordings.find(reflections)
         if len(found) >= MIN_STATIONS:
@@ -269,6 +299,7 @@ def match_night(night, trajectories, places=None):
             kept.append(t.identifier)
     # GMN drahy prepocitava, takze stare reseni muze zmizet nebo dostat jine jmeno
     GmnTrajectory.objects.filter(time__gte=start, time__lt=end).exclude(pk__in=kept).delete()
+    _update_multibolids(before, _shown_matches(start, end))
 
     three = [(t, r) for t, r in computed if len(r) >= SHOWN_STATIONS]
     counts['three_stations'] = sum(len(recordings.find(r)) >= SHOWN_STATIONS for _, r in three)
@@ -301,16 +332,23 @@ def nights_to_match(now, done):
     return nights + sorted(older - set(nights), reverse=True)
 
 
-def match_recent(budget=2400, now=None):
-    """Sparuje noci, ktere to potrebuji; co se nestihne, zbyde na pristi beh."""
+def match_recent(budget=2400, now=None, since=None):
+    """Sparuje noci, ktere to potrebuji; co se nestihne, zbyde na pristi beh.
+
+    Se since (datum) sparuje vsechny noci od nej.
+    """
     now = now or datetime.now(timezone.utc)
     began = time.monotonic()
     row, _ = CachedStats.objects.get_or_create(key=NIGHTS_KEY, defaults={'data': {}})
     files, places, results = list_daily_files(), receivers(), {}
     if not files:
         raise RuntimeError('Ve vypisu GMN nejsou zadne denni soubory')
-    for night in nights_to_match(now, row.data):
+    nights = nights_to_match(now, row.data)
+    if since:
+        nights = [nights[0] - timedelta(days=i) for i in range((nights[0] - since).days + 1)]
+    for night in nights:
         if time.monotonic() - began > budget:
+            print(f'GMN: cas vyprsel, na dalsi beh zbyva noc {night} a dalsi', flush=True)
             break
         trajectories = load_night(night, files)
         # Prazdna noc muze znamenat vypadek GMN, starsi shody kvuli ni nemizi
