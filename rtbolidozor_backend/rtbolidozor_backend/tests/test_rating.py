@@ -1,26 +1,31 @@
+import json
+import os
 from datetime import timedelta
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from uuid import UUID
 
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
-from rtbolidozor_backend import multibolids, rating, reports
+from rtbolidozor_backend import head_counts, multibolids, rating, reports
 from rtbolidozor_backend.models import (
-    BolidozorUser, Event, GmnMatch, GmnTrajectory, MultibolidVote, MultiStationEvent, Observatory, Station)
+    BolidozorUser, Event, GmnMatch, GmnTrajectory, HeadCount, MultibolidVote, MultiStationEvent, Observatory, Station)
 
 from .test_multibolids import T0
 
 API = '/api/v1/multiStationEvent/'
 
 
-class RatingTest(TestCase):
+class RatingBase(TestCase):
     def setUp(self):
         self.observatory = Observatory.objects.create(identifier='OBS', name='OBS', location='', latitude=49, longitude=14)
         self.heads = None
         patcher = patch.object(reports, 'head_stations', lambda multibolid: self.heads)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.patcher = patcher
         self.user = BolidozorUser.objects.create_user('jana')
 
     def multibolid(self, stations=3, source='gps', when=T0):
@@ -44,6 +49,8 @@ class RatingTest(TestCase):
         self.client.force_login(user or self.user)
         return self.client.post(self.page(multibolid), {'stars': stars})
 
+
+class RatingTest(RatingBase):
     def test_automatic(self):
         for stations, source, heads, grades, expected in (
                 (2, 'estimate', None, [], 0), (2, 'gps', None, ['candidate'], 1), (3, 'estimate', 0, [], 1),
@@ -121,3 +128,89 @@ class RatingTest(TestCase):
         one = queries()
         self.multibolid(when=T0 + timedelta(hours=1))
         self.assertEqual(queries(), one)
+
+
+class FilterTest(RatingBase):
+    def ids(self, query):
+        found = self.client.get(f'{API}?{query}&page_size=100').json()
+        self.assertEqual(found['count'], len(found['results']))
+        return {row['id'] for row in found['results']}
+
+    def test_same_stars_as_shown(self):
+        users = [BolidozorUser.objects.create_user(f'u{i}') for i in range(3)]
+        heads, hour = {}, 0
+        for stations in (0, 2, 3, 4, 5, 7):
+            for grades in ((), ('candidate',), ('probable', 'confirmed')):
+                for count, given, source in ((None, (), 'gps'), (0, (5,), 'estimate'), (1, (0, 3), 'ntp'), (3, (5, 5, 4), 'gps'),
+                                             (2, (3,), None)):
+                    hour += 1
+                    row = self.multibolid(stations, source, T0 + timedelta(hours=hour))
+                    for grade in grades:
+                        self.match(row, grade)
+                    for user, stars in zip(users, given):
+                        MultibolidVote.objects.create(multibolid=row, user=user, stars=stars)
+                    if count is not None:
+                        HeadCount.objects.create(multibolid=row, stations=count, checked_at=T0)
+                    heads[row.pk] = count
+        with patch.object(reports, 'head_stations', lambda multibolid: heads[multibolid.pk]):
+            shown = {str(row.pk): rating.rating(row)['stars'] for row in MultiStationEvent.objects.all()}
+        for stars in range(1, 6):
+            self.assertEqual(self.ids(f'min_stars={stars}'), {pk for pk, value in shown.items() if value >= stars})
+            for doppler in (1, 2, 3, 4):
+                self.assertEqual(self.ids(f'min_stars={stars}&min_doppler={doppler}'), {
+                    pk for pk, value in shown.items() if value >= stars and (heads[UUID(pk)] or 0) >= doppler})
+        self.assertEqual(len(self.ids('min_stars=0')), len(shown))
+
+    def test_pages_and_other_filters(self):
+        rows = [self.multibolid(4, when=T0 + timedelta(hours=i)) for i in range(5)]      # 2 stars
+        self.multibolid(3, when=T0 + timedelta(hours=9))                                 # 1.5
+        found = self.client.get(API + '?min_stars=2&page_size=2&page=3').json()
+        self.assertEqual((found['count'], [row['id'] for row in found['results']]), (5, [str(rows[0].pk)]))
+        self.match(rows[1], 'candidate')
+        self.assertEqual(self.ids('min_stars=2&gmn=1'), {str(rows[1].pk)})
+
+    def test_wrong_values(self):
+        for value in ('x', '-1', '2.5', '²', '1' * 30):
+            for name in ('min_stars', 'min_doppler'):
+                self.assertEqual(self.client.get(API, {name: value}).status_code, 400)
+
+
+class HeadCountsTest(RatingBase):
+    def setUp(self):
+        super().setUp()
+        self.patcher.stop()
+        self.directory = self.enterContext(TemporaryDirectory())
+        for name, value in (('REPORTS_DIR', self.directory), ('STORAGE_PROOF', self.directory)):
+            self.enterContext(patch.object(reports, name, value))
+
+    def report(self, multibolid, measured, made):
+        path = os.path.join(self.directory, reports.directory(multibolid))
+        os.makedirs(path, exist_ok=True)
+        file = os.path.join(path, 'report.json')
+        with open(file, 'w') as f:
+            json.dump({'stations': [{'station': f'S{i}', 'event': i, 'head': {'methods': {'iq': {}}} if i < measured else None}
+                                    for i in range(5)]}, f)
+        os.utime(file, (made, made))
+        return file
+
+    def counts(self):
+        return dict(HeadCount.objects.values_list('pk', 'stations'))
+
+    def test_update(self):
+        first, second = self.multibolid(), self.multibolid(when=T0 + timedelta(hours=1))
+        self.multibolid(when=T0 + timedelta(hours=2))       # without a report
+        self.report(first, 2, 1000.123456)
+        file = self.report(second, 0, 1000)
+        self.assertEqual(head_counts.update(), {'read': 2, 'removed': 0})
+        self.assertEqual(self.counts(), {first.pk: 2, second.pk: 0})
+        self.assertEqual(head_counts.update(), {'read': 0, 'removed': 0})
+        self.report(first, 4, 2000)
+        os.remove(file)
+        self.assertEqual(head_counts.update(), {'read': 1, 'removed': 1})
+        self.assertEqual(self.counts(), {first.pk: 4})
+
+    def test_storage_not_mounted(self):
+        HeadCount.objects.create(multibolid=self.multibolid(), stations=2, checked_at=T0)
+        with patch.object(reports, 'STORAGE_PROOF', '/nothing'), self.assertRaises(RuntimeError):
+            head_counts.update()
+        self.assertEqual(HeadCount.objects.count(), 1)

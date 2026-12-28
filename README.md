@@ -50,6 +50,8 @@ Links to edit them appear only to staff who may change them.
 measured head echo (one station 0.5, more 1). It is computed when it is shown, so it is always up to date. Everybody who
 is signed in has one vote at `/portal/multibolid/<id>/` and can change it or take it back. The result is an average in
 which the automatic rating counts as two votes. The rules are in `rating.py`.
+The list can be filtered by stars and by the number of stations with a measured head echo. That number is copied from the
+reports to the database after each run of the reports, or by `manage.py count_heads`.
 
 Staff also see `/portal/tasks/`, refreshed every 3 seconds: what the server is working on, what waits and what has
 finished. Every staff account can start and stop tasks.

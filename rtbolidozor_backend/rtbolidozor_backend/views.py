@@ -134,7 +134,10 @@ def matches_with_recordings():
 
 class MultiStationEventViewSet(APIView):
     """
-    API endpoint that allows MultiStationEvents to be viewed.
+    Multi-station events, newest first.
+
+    Filters: `from`, `to`, `gmn=1` (seen by cameras), `min_stars` (rating) and `min_doppler` (stations with a measured
+    head echo). `doppler=1` adds the rating and the number of these stations.
     """
     queryset = MultiStationEvent.objects.all().prefetch_related('events').order_by('-timestamp')
     serializer_class = MultiStationEventSerializer
@@ -156,6 +159,11 @@ class MultiStationEventViewSet(APIView):
             events = events.filter(timestamp__lte=to_param)
         if request.query_params.get('gmn'):
             events = events.filter(Exists(GmnMatch.objects.filter(multibolid=OuterRef('pk'))))
+        min_doppler, min_stars = (self.whole_number(request, name) for name in ('min_doppler', 'min_stars'))
+        if min_doppler:
+            events = events.filter(head_count__stations__gte=min_doppler)
+        if min_stars:
+            events = rating.with_at_least(events, min_stars)
         if id_param:
             # Stara adresa vede na multibolid, se kterym se spojila; zruseny se vraci se svym stavem
             try:
@@ -174,6 +182,13 @@ class MultiStationEventViewSet(APIView):
         # Tabulka na webu krivky nekresli a jejich vypocet je z odpovedi nejdrazsi
         serializer = kind(result_page, many=True, context={'curves': request.query_params.get('curves') != '0'})
         return paginator.get_paginated_response(serializer.data)
+
+    @staticmethod
+    def whole_number(request, name):
+        value = request.query_params.get(name) or '0'
+        if not (value.isascii() and value.isdigit() and len(value) < 4):
+            raise InvalidRequest({name: 'Not a whole number from 0 to 999.'})
+        return int(value)
 
     @staticmethod
     def current_id(multibolid_id):

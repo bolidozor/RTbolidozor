@@ -14,7 +14,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
-from rtbolidozor_backend import head_echo, reports, tasks
+from rtbolidozor_backend import head_counts, head_echo, reports, tasks
 from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET, RATE
 from rtbolidozor_backend.models import (BolidozorUser, CachedStats, Event, File, GmnMatch, GmnRecording,
                                         GmnTrajectory, MultiStationEvent,
@@ -341,9 +341,10 @@ class TaskTest(SimpleTestCase):
 
     def test_command_lowers_only_its_own_priority(self):
         with patch.object(reports, 'make_recent', return_value={'made': 0}) as make, \
-                patch('os.setpriority') as priority, patch('os.sched_setaffinity') as cores, \
+                patch.object(head_counts, 'update') as count, patch('os.setpriority') as priority, patch('os.sched_setaffinity') as cores, \
                 patch.dict(os.environ), patch('sys.stdout'):
             call_command('make_reports', budget=5, processes=3)
         make.assert_called_once_with(5, processes=3)
+        count.assert_called_once_with()
         priority.assert_called_once()
         cores.assert_called_once_with(0, range(os.cpu_count()))

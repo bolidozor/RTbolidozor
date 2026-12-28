@@ -3,7 +3,7 @@ import os
 
 from django.core.management.base import BaseCommand
 
-from rtbolidozor_backend import reports
+from rtbolidozor_backend import head_counts, reports
 
 PROCESSES = int(os.environ.get('REPORTS_PROCESSES', 8))
 
@@ -22,4 +22,7 @@ class Command(BaseCommand):
         # Read by numpy when it starts in the processes made from here
         for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
             os.environ[name] = '1'
-        self.stdout.write(json.dumps(reports.make_recent(budget, processes=processes)))
+        result = reports.make_recent(budget, processes=processes)
+        if 'skipped' not in result:
+            head_counts.update()
+        self.stdout.write(json.dumps(result))

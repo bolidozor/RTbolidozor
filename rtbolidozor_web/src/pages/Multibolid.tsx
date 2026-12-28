@@ -117,6 +117,25 @@ export default function Multibolid() {
   return id ? <Navigate to={multibolidLink(id)} replace /> : <List />
 }
 
+const MINIMUMS = ['1', '2', '3', '4', '5']
+
+/** Chooses the lowest number of something; an empty value means any. */
+function Minimum({ label, value, highest, onChange }: { label: string; value: string; highest?: string; onChange: (value: string) => void }) {
+  return (
+    <label className="field">
+      {label}
+      <select value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Any</option>
+        {MINIMUMS.map((number) => (
+          <option key={number} value={number}>
+            {number === highest ? number : `${number} or more`}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 type View = 'cards' | 'table'
 const PAGE_SIZE: Record<View, number> = { cards: 10, table: 50 }
 const REMEMBERED = 'multibolid-view'
@@ -137,7 +156,12 @@ function List() {
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1)
   const withCameras = params.get('gmn') === '1'
   const view = chosenView(params.get('view'))
+  const minimum = (name: string) => MINIMUMS.find((number) => number === params.get(name)) ?? ''
+  const stars = minimum('stars')
+  const doppler = minimum('doppler')
   const query = new URLSearchParams({ page: String(page), ...(withCameras && { gmn: '1' }), doppler: '1' })
+  if (stars) query.set('min_stars', stars)
+  if (doppler) query.set('min_doppler', doppler)
   if (view === 'table') {
     query.set('page_size', String(PAGE_SIZE.table))
     // The table does not draw the expected shifts
@@ -196,6 +220,17 @@ function List() {
           value={withCameras}
           onChange={(only) => change({ gmn: only ? '1' : null, page: null })}
         />
+        <Minimum
+          label="Stars"
+          highest="5"
+          value={stars}
+          onChange={(value) => change({ stars: value || null, page: null })}
+        />
+        <Minimum
+          label="Stations with Doppler"
+          value={doppler}
+          onChange={(value) => change({ doppler: value || null, page: null })}
+        />
         <Segmented
           label="View"
           options={[
@@ -211,10 +246,15 @@ function List() {
           </a>
         )}
       </div>
+      {data && data.count > 0 && (
+        <p className="muted numeric" role="status">
+          {data.count.toLocaleString('en')} {data.count === 1 ? 'event' : 'events'}
+        </p>
+      )}
       {loading && !data && <Notice>Loading…</Notice>}
       {error && <Notice error>{error}</Notice>}
       {!loading && data?.results.length === 0 && (
-        <Notice>{withCameras ? 'No events seen by cameras yet.' : 'No multi-station events yet.'}</Notice>
+        <Notice>{stars || doppler ? 'No events match these filters.' : withCameras ? 'No events seen by cameras yet.' : 'No multi-station events yet.'}</Notice>
       )}
       {view === 'table'
         ? !!data?.results.length && <MultibolidTable groups={data.results} />

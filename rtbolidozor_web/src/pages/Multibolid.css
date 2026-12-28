@@ -41,8 +41,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: end;
-    justify-content: space-between;
-    gap: 12px;
+    justify-content: flex-start;
+    gap: 12px 24px;
   }
 
   .camera-path {

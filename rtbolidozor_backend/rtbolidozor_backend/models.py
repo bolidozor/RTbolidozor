@@ -322,6 +322,9 @@ class MultiStationEvent(UUIDMixin):
     changed_at = models.DateTimeField(null=True, blank=True, db_index=True, help_text="Last change of the recordings, times or status")
     metadata = MetadataField()
 
+    class Meta:
+        indexes = [models.Index(fields=['timestamp'], name='multibolid_time')]
+
     def __str__(self):
         return f"MultiStationEvent at {self.timestamp}"
     
@@ -357,6 +360,13 @@ def move_votes(sender, instance, **kwargs):
         voted = MultibolidVote.objects.filter(multibolid=instance.replaced_by_id).values('user')
         MultibolidVote.objects.filter(multibolid=instance.pk).exclude(user__in=voted).update(
             multibolid=instance.replaced_by_id)
+
+
+class HeadCount(models.Model):
+    """At how many stations the report of a multi-station event has a head echo, for filtering; see head_counts.py."""
+    multibolid = models.OneToOneField(MultiStationEvent, on_delete=models.CASCADE, primary_key=True, related_name='head_count')
+    stations = models.PositiveSmallIntegerField(db_index=True)
+    checked_at = models.DateTimeField(help_text="Time of the report.json that was read")
 
 
 class GmnTrajectory(models.Model):

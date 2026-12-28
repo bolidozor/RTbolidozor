@@ -180,6 +180,35 @@ describe('multi-station events', () => {
     localStorage.clear()
   })
 
+  it('filters by stars and by stations with Doppler in both views', async () => {
+    const requests = mockApi({ '/api/v1/multiStationEvent/': page(groups, { count: 1234 }) })
+    const { address } = renderApp('/multibolid?page=3&gmn=1&view=table')
+    await screen.findByText('1,234 events')
+    await userEvent.selectOptions(screen.getByLabelText('Stars'), '3 or more')
+    expect(address()).toBe('/multibolid?gmn=1&view=table&stars=3')
+    await userEvent.selectOptions(screen.getByLabelText('Stations with Doppler'), '2 or more')
+    expect(address()).toBe('/multibolid?gmn=1&view=table&stars=3&doppler=2')
+    await waitFor(() =>
+      expect(requests.at(-1)).toBe(
+        '/api/v1/multiStationEvent/?page=1&gmn=1&doppler=1&min_stars=3&min_doppler=2&page_size=50&curves=0',
+      ),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Pictures' }))
+    await waitFor(() =>
+      expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=1&gmn=1&doppler=1&min_stars=3&min_doppler=2'),
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Stars'), 'Any')
+    expect(address()).not.toContain('stars')
+    localStorage.clear()
+  })
+
+  it('ignores wrong filters in the address and says when nothing matches', async () => {
+    const requests = mockApi({ '/api/v1/multiStationEvent/': page([]) })
+    renderApp('/multibolid?stars=x&doppler=5')
+    expect(await screen.findByText('No events match these filters.')).toBeInTheDocument()
+    expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=1&doppler=1&min_doppler=5')
+  })
+
   it('shows the picture of a recording on hover, or after a tap', async () => {
     mockApi({ '/api/v1/multiStationEvent/': page(groups) })
     renderApp('/multibolid?view=table')
