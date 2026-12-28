@@ -25,7 +25,9 @@ function ObservatoryCard({ observatory }: { observatory: Observatory }) {
           <li key={identifier}>
             <strong>{identifier}</strong> <span className={`status ${statusClass(status)}`}>{status}</span>
             {status === 'active' && (
-              <img src={rmobUrl(identifier)} alt={`RMOB chart of ${identifier}`} loading="lazy" />
+              <a href={rmobUrl(identifier)}>
+                <img src={rmobUrl(identifier)} alt={`RMOB chart of ${identifier}`} loading="lazy" />
+              </a>
             )}
           </li>
         ))}

@@ -45,6 +45,13 @@
       transform: translateX(-50%);
       white-space: nowrap;
     }
+    /* The outer labels stay inside the card. */
+    > span:first-child {
+      transform: none;
+    }
+    > span:last-child {
+      transform: translateX(-100%);
+    }
     .date {
       display: none;
     }

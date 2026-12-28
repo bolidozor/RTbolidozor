@@ -77,6 +77,16 @@ test('every page is reachable from the menu', async ({ page, isMobile }) => {
   await expect(page.locator('.leaflet-container')).toBeVisible()
 })
 
+test('the labels of the timeline stay inside its card', async ({ page }) => {
+  await page.goto(`/events?${WINDOW}`)
+  const card = (await page.locator('.timeline').boundingBox())!
+  for (const label of await page.locator('.axis > span').all()) {
+    const box = (await label.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(card.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width)
+  }
+})
+
 test('a detection lights up on the map', async ({ page }) => {
   await page.goto('/map')
   await expect(page.getByText('Live', { exact: true })).toBeVisible()

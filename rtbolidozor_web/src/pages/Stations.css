@@ -34,7 +34,10 @@
       display: block;
       width: 100%;
       margin-top: 8px;
+      padding: 8px;
       border-radius: 8px;
+      /* The charts are transparent with dark labels. */
+      background: #fff;
     }
   }
 }
