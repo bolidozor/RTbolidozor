@@ -15,8 +15,8 @@ from django.db.models import Prefetch, Q
 from django.urls import reverse
 from django_q.models import Task
 
-from . import jobs, worker_state
-from .models import TIME_SOURCES, Event, File, GmnMatch, MultiStationEvent, Snapshot, Station
+from . import jobs, reports, worker_state
+from .models import TIME_SOURCES, Event, File, GmnMatch, GmnRecording, MultiStationEvent, Snapshot, Station
 
 SIZE = 50
 COUNT_EXACTLY = 200_000     # rows
@@ -160,6 +160,14 @@ def _multibolid_page(row):
     return f'/multibolid/{row.pk}' if row else None
 
 
+def _head_echoes(match):
+    """Of how many recordings; the report decides, the measurement made during matching covers what is not in it."""
+    in_report = reports.heads(match.multibolid) if match.multibolid else {}
+    if in_report is None:
+        return 'no report yet'
+    return sum(in_report.get(str(row.event_id), (None, row.head_measured))[1] for row in match.recordings.all())
+
+
 STATION = Column('Station', lambda row: row.station_id)
 
 TABLES = {
@@ -195,17 +203,20 @@ TABLES = {
         choices=[('time_source', 'Time source', TIME_SOURCES)], note='Every recording of a meteor at one station.'),
     'gmn': Table(
         'GMN matches',
-        lambda: GmnMatch.objects.select_related('trajectory'),
+        lambda: GmnMatch.objects.select_related('trajectory', 'multibolid').defer('multibolid__metadata').prefetch_related(
+            Prefetch('recordings', GmnRecording.objects.only('match_id', 'event_id', 'head_measured'))),
         'trajectory__time', [
             Column('Time (UTC)', lambda row: _time(row.trajectory.time)),
             Column('GMN trajectory', lambda row: row.pk, _admin, edit=True),
             Column('Shower', lambda row: row.trajectory.shower or 'sporadic'),
             Column('Grade', lambda row: row.grade),
-            Column('Stations', lambda row: row.stations, number=True),
+            Column('Bolidozor recordings', lambda row: len(row.recordings.all()), number=True),
+            Column('With head echo', _head_echoes, number=True),
             Column('Radio / GMN speed', lambda row: _number(row.speed_ratio, 3), number=True),
             Column('Time shift (s)', lambda row: _number(row.time_shift), number=True),
             Column('Multibolid', lambda row: 'Open' if row.multibolid_id else '', lambda row: f'/multibolid/{row.multibolid_id}'),
-        ], day_field='trajectory__time', choices=[('grade', 'Grade', [(key, key) for key, _ in GmnMatch.GRADES])]),
+        ], day_field='trajectory__time', choices=[('grade', 'Grade', [(key, key) for key, _ in GmnMatch.GRADES])],
+        note='One row is one GMN meteor. Each station has at most one recording of it.'),
     'snapshots': Table(
         'Snapshots',
         lambda: Snapshot.objects.filter(timestamp__isnull=False).select_related('snap_file').defer('metadata'),

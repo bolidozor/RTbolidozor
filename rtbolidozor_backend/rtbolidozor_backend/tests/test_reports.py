@@ -1,6 +1,7 @@
 """Mereni hlavy bez znalosti drahy a balicky pro reporty, na umelych zaznamech."""
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -15,7 +16,8 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
 from rtbolidozor_backend import head_echo, reports, tasks
 from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET, RATE
-from rtbolidozor_backend.models import (CachedStats, Event, File, GmnMatch, GmnTrajectory, MultiStationEvent,
+from rtbolidozor_backend.models import (BolidozorUser, CachedStats, Event, File, GmnMatch, GmnRecording,
+                                        GmnTrajectory, MultiStationEvent,
                                         Observatory, RecordingTime, Station)
 
 T0 = datetime(2026, 12, 12, 0, 54, 41, tzinfo=timezone.utc)
@@ -150,6 +152,32 @@ class PackageTest(Storage, TestCase):
         # Dlouhy seznam ani seznam bez dotazu na ulozisti nic nehleda
         for query in ({}, {'doppler': 1, 'page_size': 500}):
             self.assertNotIn('doppler_stations', self.client.get(address, query).json()['results'][0])
+
+    def test_portal_shows_recordings_and_heads_of_gmn_matches(self):
+        self.client.force_login(BolidozorUser.objects.create_user('kdokoli'))
+        multibolid = self.multibolid()
+        trajectory = GmnTrajectory.objects.create(
+            identifier='X', time=T0, begin_latitude=49, begin_longitude=15, begin_height=100, end_latitude=49.2,
+            end_longitude=15, end_height=80, initial_speed=35, average_speed=34, length=30, cameras=2)
+        match = GmnMatch.objects.create(trajectory=trajectory, multibolid=multibolid, grade='probable', stations=3)
+        for event in multibolid.events.all():
+            # The matching found only the station where the report finds nothing
+            GmnRecording.objects.create(match=match, event=event, reflection_time=T0, distance=0, height=90, azimuth=0,
+                                        elevation=0, head_measured=event.station_id == 'CCC-R1')
+
+        def shown():
+            text = self.client.get('/portal/data/gmn/').content.decode()
+            return re.findall('<td class="number">(.*?)</td>', text)[:2]
+        self.assertEqual(shown(), ['3', 'no report yet'])
+        reports.make(multibolid)
+        self.assertEqual(shown(), ['3', '2'])
+        multibolid.events.remove(multibolid.events.get(station='CCC-R1'))
+        reports.make(multibolid)
+        self.assertEqual(shown(), ['3', '3'])       # no longer in the report
+        GmnMatch.objects.update(multibolid=None)
+        self.assertEqual(shown(), ['3', '1'])
+        GmnRecording.objects.update(head_measured=False)
+        self.assertEqual(shown(), ['3', '0'])
 
     def test_missing_recordings_leave_the_station_without_pictures(self):
         multibolid = self.multibolid()

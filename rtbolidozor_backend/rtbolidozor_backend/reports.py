@@ -63,18 +63,24 @@ def link(multibolid):
 
 
 @lru_cache(maxsize=2000)
-def _count_heads(path, made):
+def _read_heads(path, made):
     with open(path, encoding='utf-8') as f:
-        return len({s['station'] for s in json.load(f)['stations'] if s['head'] and s['head']['methods']})
+        return {str(s['event']): (s['station'], bool(s['head'] and s['head']['methods'])) for s in json.load(f)['stations']}
+
+
+def heads(multibolid):
+    """Pro kazdou nahravku v balicku {event: (stanice, zmerila se ozvena hlavy)}, nebo None, kdyz balicek jeste neni."""
+    path = os.path.join(REPORTS_DIR, directory(multibolid), 'report.json')
+    try:
+        return _read_heads(path, os.stat(path).st_mtime_ns)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def head_stations(multibolid):
     """Na kolika stanicich se zmerila ozvena hlavy, nebo None, kdyz balicek jeste neni."""
-    path = os.path.join(REPORTS_DIR, directory(multibolid), 'report.json')
-    try:
-        return _count_heads(path, os.stat(path).st_mtime_ns)
-    except (OSError, ValueError, KeyError):
-        return None
+    found = heads(multibolid)
+    return None if found is None else len({station for station, measured in found.values() if measured})
 
 
 # --- mereni ----------------------------------------------------------------------------
