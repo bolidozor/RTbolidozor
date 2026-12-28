@@ -48,6 +48,7 @@ class EchoExtentTest(SimpleTestCase):
         self.check(reports.echo_extent(self.signal(6, [(1.5, 2.7)])), 1.5, 2.7)
         self.check(reports.echo_extent(self.signal(6, [(.9, 6)])), .9, 6)           # stopa pres vetsinu zaznamu
         self.check(reports.echo_extent(self.signal(6, [(1.5, 2), (2.2, 3)])), 1.5, 3)
+        self.check(reports.echo_extent(self.signal(6, [(1.5, 2.7)], level=.2)), 1.5, 2.7)     # slaba stopa
         two = self.signal(6, [(1, 2), (4, 5)])
         self.check(reports.echo_extent(two, crossing=1.02), 1, 2)
         self.check(reports.echo_extent(two, crossing=4.02), 4, 5)

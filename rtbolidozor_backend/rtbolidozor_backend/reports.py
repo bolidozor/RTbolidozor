@@ -46,10 +46,12 @@ TRY_AGAIN = timedelta(days=1)               # za jak dlouho zkusit znovu balicek
 AFTER = .25                                 # [s] stopy za prusecikem s nosnou
 DECIBELS = 3.0, 25.0
 PICTURE_STEP = 36
-ECHO_OVER_NOISE = 4.0                       # kolikrat silnejsi nez sum je jeste ozvena
+ECHO_WINDOW, ECHO_STEP = 512, 120           # [vzorky] okno 21 ms, krok 5 ms
+ECHO_BAND = 100.0                           # [Hz] na obe strany od nosne
+ECHO_NOISE = -3000.0, -1000.0               # [Hz] pod nosnou hlava byva az po pruseciku a slaba
+ECHO_OVER_NOISE = 3.0                       # kolikrat silnejsi nez sum je jeste ozvena
 ECHO_SMOOTH = .05                           # [s]
-ECHO_GAP = .3                               # [s] kratsi vypadek stopu nedeli
-ECHO_NOISE_AT = -2000.0                     # [Hz] pod nosnou hlava byva az po pruseciku a slaba
+ECHO_GAP = .5                               # [s] kratsi vypadek stopu nedeli
 
 
 def directory(multibolid):
@@ -167,36 +169,51 @@ def _onset(signal):
     return centers[above[0]] / RATE if len(above) else None
 
 
+def echo_strength(signal):
+    """(casy [s], sila uzkeho pasma u nosne v nasobcich sumu) po ECHO_STEP vzorcich.
+
+    Stopa je siroka jen desitky Hz, v sirsim pasmu by slabsi zanikla. Sum se bere vedle nosne, protoze
+    dlouha stopa muze zabrat vetsinu zaznamu, a aspon takovy, jaky je v tu chvili: ruseni byva pres cele pasmo.
+    """
+    frames = np.lib.stride_tricks.sliding_window_view(signal, ECHO_WINDOW)[::ECHO_STEP] * np.hanning(ECHO_WINDOW)
+    power = abs(np.fft.fft(frames, axis=1)) ** 2
+    frequencies = np.fft.fftfreq(ECHO_WINDOW, 1 / RATE)
+    smooth = np.ones(max(1, round(ECHO_SMOOTH * RATE / ECHO_STEP)))
+    # Na krajich se deli jen tim, co v okne opravdu je
+    count = np.convolve(np.ones(len(power)), smooth, 'same')
+    carrier, beside = (np.convolve(power[:, band].mean(axis=1), smooth, 'same') / count for band in (
+        abs(frequencies) <= ECHO_BAND, (frequencies >= ECHO_NOISE[0]) & (frequencies <= ECHO_NOISE[1])))
+    times = (np.arange(len(power)) * ECHO_STEP + ECHO_WINDOW / 2) / RATE
+    return times, carrier / np.maximum(beside, np.median(beside))
+
+
 def echo_extent(signal, crossing=None):
     """(zacatek, konec) stopy u nosne [s] v useku signal, nebo None.
 
-    Sum se bere vedle nosne, protoze dlouha stopa muze zabrat vetsinu zaznamu. Plati usek
-    s prusecikem, bez zmerene hlavy ten nejsilnejsi; kratke mezery ho nedeli.
+    Plati usek s prusecikem, bez zmerene hlavy ten nejsilnejsi; kratke mezery ho nedeli.
     """
-    taper = np.hanning(64)
-    smooth = np.ones(int(ECHO_SMOOTH * RATE)) / int(ECHO_SMOOTH * RATE)
-    if len(signal) < 2 * len(smooth):
+    if len(signal) < 2 * ECHO_WINDOW:
         return None
-    turn = np.exp(-2j * np.pi * ECHO_NOISE_AT / RATE * np.arange(len(signal)))
-    carrier, beside = (np.convolve(abs(np.convolve(x, taper, 'same')) ** 2, smooth, 'same')
-                       for x in (signal, signal * turn))
+    times, strength = echo_strength(signal)
     # Kde je na nosne slyset i primy signal vysilace, musi ozvena vycnivat i nad nej
-    level = ECHO_OVER_NOISE * max(np.median(beside), np.percentile(carrier, 10))
-    above = np.flatnonzero(carrier > level)
+    above = np.flatnonzero(strength > ECHO_OVER_NOISE * max(1, np.percentile(strength, 10)))
     if not len(above):
         return None
-    pieces = np.split(above, np.flatnonzero(np.diff(above) > ECHO_GAP * RATE) + 1)
+    pieces = np.split(above, np.flatnonzero(np.diff(times[above]) > ECHO_GAP) + 1)
     if crossing is None:
-        piece = max(pieces, key=lambda p: carrier[p].max())
+        piece = max(pieces, key=lambda p: strength[p].max())
     else:
-        piece = min(pieces, key=lambda p: max(p[0] / RATE - crossing, crossing - p[-1] / RATE, 0))
-        if max(piece[0] / RATE - crossing, crossing - piece[-1] / RATE) > ECHO_GAP:
+        def distance(p):
+            return max(times[p[0]] - crossing, crossing - times[p[-1]], 0)
+        piece = min(pieces, key=distance)
+        if distance(piece) > ECHO_GAP:
             return None
-    return piece[0] / RATE, (piece[-1] + 1) / RATE
+    return float(times[piece[0]]), float(times[piece[-1]])
 
 
 def _echo(station, zero):
-    """Kde je v nahravce ozvena i s hlavou; whole rika, jestli jeji konec lezi v prohledanem useku."""
+    """Kde je v nahravce ozvena i s hlavou; whole je False, kdyz trva skoro do konce
+    prohledaneho useku a muze pokracovat za nim."""
     if station.signal is None:
         return None
     best = station.best
@@ -207,7 +224,7 @@ def _echo(station, zero):
     if best:
         begin = min(begin, float(best.times[0]))
     return {'begin': round(station.start + begin - zero, 3), 'end': round(station.start + end - zero, 3),
-            'whole': bool(end < len(station.signal) / RATE - ECHO_SMOOTH)}
+            'whole': bool(end < len(station.signal) / RATE - ECHO_GAP)}
 
 
 def _picture(power):
