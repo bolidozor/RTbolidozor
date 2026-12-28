@@ -22,13 +22,6 @@ const PERIODS: Record<Period, { button: string; span: string; title: string }> =
   month: { button: 'Month', span: '30 days', title: 'Detections per day, last 30 days' },
 }
 
-const PROFILE_NOTE = {
-  counts: 'Average detections of one station per day, only from days when the station was running',
-  normalized: 'Share of the year in percent, only from days when the station was running',
-  // Statistics made before the backend knew the days of operation
-  old: 'All stations, average of all years',
-}
-
 function Figure({ label, value }: { label: string; value: string }) {
   return (
     <div>
@@ -62,13 +55,13 @@ function StatsContent({ stats }: { stats: Stats }) {
   const [station, setStation] = useState('all')
   const [normalized, setNormalized] = useState(false)
 
-  const { summary, annual_profile: profile } = stats
+  const { summary } = stats
   const charts = useMemo(() => {
     const selection = { period, station, normalized }
     return {
       daily: dailyChart(stats, selection),
       hourly: hourlyChart(stats, selection),
-      annual: annualChart(stats, selection),
+      annual: annualChart(stats),
       stations: stationsChart(stats),
       duration: durationChart(stats),
       frequency: frequencyChart(stats),
@@ -92,7 +85,7 @@ function StatsContent({ stats }: { stats: Stats }) {
           onChange={setPeriod}
         />
         <Segmented
-          label="Profiles"
+          label="Hours of the day"
           options={[
             [false, 'Counts'],
             [true, 'Normalized'],
@@ -122,7 +115,7 @@ function StatsContent({ stats }: { stats: Stats }) {
         <ChartCard title="Busiest stations" note="All records in the database, not adjusted for how long a station has run" chart={charts.stations} height={240} />
         <ChartCard
           title="Activity through the year"
-          note={PROFILE_NOTE[profile.station_days === undefined ? 'old' : normalized ? 'normalized' : 'counts']}
+          note="1× is the yearly average. Each station is compared with its own usual level, on days when it worked."
           chart={charts.annual}
           type="line"
           height={260}

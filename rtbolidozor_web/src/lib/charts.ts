@@ -194,26 +194,20 @@ export function monthAt(position: string | number): string {
 }
 
 /** Months as bars and weeks as a line, both on an axis counted in months. */
-export function annualChart(stats: Stats, { normalized }: Selection): Chart {
-  const profile = stats.annual_profile
-  const monthly = normalized ? profile.monthly_norm : profile.monthly_abs
-  const weekly = normalized ? profile.weekly_norm : profile.weekly_abs
-  const format = (value: number | null, digits: number) => {
-    if (value === null) return 'no data'
-    return normalized ? `${value.toFixed(digits)}%` : value.toLocaleString('en', { maximumFractionDigits: 1 })
-  }
+export function annualChart({ annual_profile: profile }: Stats): Chart {
+  const format = (value: number | null, digits: number) => (value === null ? 'no data' : `${value.toFixed(digits)}×`)
 
   return {
     series: [
       {
-        name: normalized ? 'Monthly %' : 'Monthly avg',
+        name: 'Month',
         type: 'bar',
-        data: monthly.map((y, i) => ({ x: i + 0.5, y })),
+        data: (profile.monthly_index ?? []).map((y, i) => ({ x: i + 0.5, y })),
       },
       {
-        name: normalized ? 'Weekly %' : 'Weekly avg',
+        name: 'Week',
         type: 'line',
-        data: weekly.map((y, i) => ({ x: ((i + 0.5) * 7 * 12) / 365, y })),
+        data: (profile.weekly_index ?? []).map((y, i) => ({ x: ((i + 0.5) * 7 * 12) / 365, y })),
       },
     ],
     options: {

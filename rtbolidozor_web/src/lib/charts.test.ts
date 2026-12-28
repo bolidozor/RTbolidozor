@@ -55,10 +55,14 @@ describe('hourly chart', () => {
 })
 
 describe('annual chart', () => {
-  it('uses percent when normalized', () => {
-    const y = (chart: Chart) => (chart.series[0] as { data: { y: number }[] }).data.map((point) => point.y)
-    expect(y(annualChart(stats, selection))).toEqual(stats.annual_profile.monthly_abs)
-    expect(y(annualChart(stats, { ...selection, normalized: true }))).toEqual(stats.annual_profile.monthly_norm)
+  it('shows the index of months and weeks', () => {
+    const y = (chart: Chart, i: number) => (chart.series[i] as { data: { y: number }[] }).data.map((point) => point.y)
+    expect(y(annualChart(stats), 0)).toEqual(stats.annual_profile.monthly_index)
+    expect(y(annualChart(stats), 1)).toEqual(stats.annual_profile.weekly_index)
+  })
+
+  it('is empty with statistics from an older backend', () => {
+    expect(first(annualChart({ ...stats, annual_profile: {} })).data).toEqual([])
   })
 
   it('names months on the axis', () => {

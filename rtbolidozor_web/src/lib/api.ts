@@ -143,13 +143,10 @@ export interface Stats {
   }
   daily: CountsByStation & { dates: string[] }
   weekly_5y: CountsByStation & { weeks: string[] }
+  /** The indexes are missing in statistics made by an older backend. */
   annual_profile: {
-    monthly_norm: (number | null)[]
-    weekly_norm: (number | null)[]
-    monthly_abs: (number | null)[]
-    weekly_abs: (number | null)[]
-    n_years: number
-    station_days?: number
+    monthly_index?: (number | null)[]
+    weekly_index?: (number | null)[]
   }
   hourly_year: CountsByStation
   hourly_month: CountsByStation

@@ -1,52 +1,60 @@
-"""Statistiky: rocni profil se prumeruje jen pres dny, kdy stanice bezela."""
+"""Rocni prubeh aktivity vuci bezne urovni kazde stanice."""
 from datetime import date, datetime, timedelta, timezone
 
 from django.test import SimpleTestCase, TestCase
 
-from rtbolidozor_backend.models import CachedStats, Event, Observatory, Snapshot, Station
-from rtbolidozor_backend.tasks import _generate_statistics, annual_profile
+from rtbolidozor_backend.annual_profile import annual_profile, week, working_days
+from rtbolidozor_backend.models import CachedStats, Event, Observatory, Station
+from rtbolidozor_backend.tasks import _generate_statistics
+
+SEASON = [1, 1, 1, 1, 1, 1, 2, 3, 2, 1, 1, 2]
+
+
+def running(station, months, level, year=2025, season=SEASON):
+    return {(station, date(year, month, day)): level * season[month - 1] for month in months for day in range(1, 29)}
 
 
 class AnnualProfileTest(SimpleTestCase):
-    def test_days_without_the_station_do_not_lower_the_average(self):
-        # Leden: jedna stanice dva dny, unor: dve stanice po jednom dni
-        profile = annual_profile({('A', date(2020, 1, 1)): 10, ('A', date(2021, 1, 2)): 20,
-                                  ('A', date(2020, 2, 1)): 40, ('B', date(2020, 2, 1)): 50}, set())
-        self.assertEqual(profile['monthly_abs'], [15, 45] + [None] * 10)
-        self.assertEqual(profile['monthly_norm'], [25, 75] + [None] * 10)
-        self.assertEqual(profile['station_days'], 4)
-        self.assertEqual(profile['n_years'], 2)
+    def assertSeason(self, index):
+        mean = sum(SEASON) / 12
+        for value, expected in zip(index, SEASON):
+            self.assertAlmostEqual(value, expected / mean, places=2)
 
-    def test_running_day_without_detections_counts_as_zero(self):
-        detections = {('A', date(2020, 1, 1)): 10}
-        snapshots = {('A', date(2020, 1, 1)), ('A', date(2020, 1, 2)),
-                     # Zadna detekce v celem mesici: detektor nebezel nebo jeho data chybi
-                     ('A', date(2020, 3, 1)), ('B', date(2020, 1, 1))}
-        profile = annual_profile(detections, snapshots)
-        self.assertEqual(profile['monthly_abs'], [5] + [None] * 11)
-        self.assertEqual(profile['station_days'], 2)
+    def test_mix_of_stations_does_not_change_the_season(self):
+        # Silna stanice bezi jen v zime, slaba jen od jara do zari, treti celkem dlouho v jinem roce
+        self.assertSeason(annual_profile({
+            **running('STRONG', [1, 2, 3, 10, 11, 12], 5000),
+            **running('WEAK', range(3, 11), 100),
+            **running('WEAK', range(1, 6), 300, year=2024),
+        })['monthly_index'])
 
-    def test_last_days_of_a_leap_year_are_in_the_last_week(self):
-        profile = annual_profile({('A', date(2020, 1, 7)): 1, ('A', date(2020, 1, 8)): 2, ('A', date(2020, 12, 31)): 3}, set())
-        self.assertEqual(profile['weekly_abs'], [1, 2] + [None] * 49 + [3])
+    def test_broken_days_are_left_out(self):
+        good = running('A', range(1, 13), 1000)
+        broken = {('A', date(2025, 5, day)): 50 for day in range(1, 29)}
+        dead = {('DEAD', date(2025, 8, day)): 2 for day in range(1, 29)}
+        days = working_days({**good, **broken, **dead})
+        self.assertEqual(len(days), 11 * 28)
+        self.assertIsNone(annual_profile({**good, **broken, **dead})['monthly_index'][4])
+
+    def test_last_days_of_the_year_are_in_the_last_week(self):
+        self.assertEqual([week(date(2024, 1, 7)), week(date(2024, 1, 8)), week(date(2024, 12, 31))], [0, 1, 51])
 
     def test_empty_database(self):
-        self.assertEqual(annual_profile({}, set())['monthly_norm'], [None] * 12)
+        self.assertEqual(annual_profile({}), {'monthly_index': [None] * 12, 'weekly_index': [None] * 52,
+                                              'station_days': 0, 'n_years': 0})
 
 
 class GenerateStatisticsTest(TestCase):
     def test_profile_from_the_database(self):
         observatory = Observatory.objects.create(identifier='TEST', name='Test', location='', latitude=50, longitude=15)
         station = Station.objects.create(identifier='TEST-R1', name='Test', location='', observatory=observatory)
-        start = datetime(2021, 5, 10, tzinfo=timezone.utc)
         now = datetime.now(timezone.utc)
-        Event.objects.bulk_create(
-            [Event(station=station, obs_start_time=start + timedelta(hours=i)) for i in range(6)]
-            + [Event(station=station, obs_start_time=now)])
-        Snapshot.objects.bulk_create(
-            [Snapshot(station=station, timestamp=start + timedelta(hours=i)) for i in range(48)] + [Snapshot(station=station)])
+        for start, count in ((datetime(2021, 5, 10, tzinfo=timezone.utc), 30), (datetime(2021, 8, 12, tzinfo=timezone.utc), 90),
+                             (now, 30)):
+            Event.objects.bulk_create(
+                [Event(station=station, obs_start_time=start + timedelta(seconds=i)) for i in range(count)])
 
         _generate_statistics()  # without the lock, which needs redis
         profile = CachedStats.objects.get(key='main').data['annual_profile']
-        self.assertEqual(profile['station_days'], 2)
-        self.assertEqual(profile['monthly_abs'][4], 3)
+        self.assertEqual(profile['station_days'], 2)  # today is not over yet
+        self.assertEqual((profile['monthly_index'][4], profile['monthly_index'][7]), (.5, 1.5))

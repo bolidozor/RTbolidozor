@@ -14,6 +14,7 @@ import pandas as pd
 import redis as redis_lib
 from django.db.models import Q
 from . import gmn, multibolids
+from .annual_profile import annual_profile
 from .models import Snapshot, File, Event, Station, MultiStationEvent
 from .snapshot_times import snapshot_time
 from .station_status import mark_active, update_all_stations
@@ -430,35 +431,6 @@ def generate_statistics():
             return _generate_statistics()
 
 
-def annual_profile(detections, snapshot_days):
-    """Prumerny pocet detekci jedne stanice za den, kdy bezela, po mesicich a tydnech roku.
-
-    detections: {(stanice, datum): pocet}, snapshot_days: mnozina (stanice, datum).
-    Stanice bezela, kdyz ma ten den detekci. Den jen se snimky se pocita jako den bez detekci,
-    ale jen v mesici, kdy stanice neco zachytila; jinak detektor nebezel nebo jeho data chybi.
-    """
-    detecting = {(station, day.year, day.month) for station, day in detections}
-    quiet = {(station, day) for station, day in snapshot_days
-             if (station, day.year, day.month) in detecting and (station, day) not in detections}
-    counts = {'monthly': [0] * 12, 'weekly': [0] * 52}
-    days = {'monthly': [0] * 12, 'weekly': [0] * 52}
-    for (station, day), count in [*detections.items(), *((key, 0) for key in quiet)]:
-        # Tydny se pocitaji od 1. ledna, posledni ma 8 nebo 9 dni
-        week = min((day.timetuple().tm_yday - 1) // 7, 51)
-        for name, i in (('monthly', day.month - 1), ('weekly', week)):
-            counts[name][i] += count
-            days[name][i] += 1
-
-    profile = {'station_days': sum(days['monthly']), 'n_years': len({day.year for _, day in detections})}
-    for name in counts:
-        # None: v tomhle obdobi zadna stanice nikdy nebezela
-        rates = [c / d if d else None for c, d in zip(counts[name], days[name])]
-        total = sum(rate or 0 for rate in rates)
-        profile[f'{name}_abs'] = [None if rate is None else round(rate, 2) for rate in rates]
-        profile[f'{name}_norm'] = [None if rate is None else round(rate / total * 100, 3) for rate in rates]
-    return profile
-
-
 def _generate_statistics():
     from django.db.models import Count, Avg, Min, Max
     from django.db.models.functions import TruncDay, TruncWeek, TruncMonth, ExtractHour
@@ -543,7 +515,7 @@ def _generate_statistics():
     monthly_total = [sum(monthly_map.get(m, {}).values()) for m in all_months]
     monthly_by_station = {s: [monthly_map.get(m, {}).get(s, 0) for m in all_months] for s in stations_monthly}
 
-    # ── Annual profile: detections per station and day of operation ────────────
+    # ── Annual profile: activity relative to the usual level of each station ──
     # Today is not over yet, so it is left out.
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     detections = {
@@ -554,15 +526,6 @@ def _generate_statistics():
             .values('station', 'day')
             .annotate(count=Count('id'))
             .order_by()
-    }
-    snapshot_days = {
-        (station, day.date())
-        for station, day in Snapshot.objects
-            .filter(timestamp__lt=today)
-            .annotate(day=TruncDay('timestamp'))
-            .values_list('station', 'day')
-            .order_by()
-            .distinct()
     }
 
     # ── Active stations by period ──────────────────────────────────────────────
@@ -676,7 +639,7 @@ def _generate_statistics():
             'by_station': monthly_by_station,
             'stations': stations_monthly,
         },
-        'annual_profile': annual_profile(detections, snapshot_days),
+        'annual_profile': annual_profile(detections),
         'hourly_year':  hourly_year,
         'hourly_month': hourly_month,
         'duration_hist': {'labels': dur_labels, 'counts': dur_counts},
