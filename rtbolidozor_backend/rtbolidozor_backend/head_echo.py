@@ -5,6 +5,9 @@ primka: signal se pro ruzne sklony vynasobi kmitoctem bezicim opacne, takze se z
 staly ton, a jeho vykon se secte pres dobu, po kterou je ozvena slyset. Sum udava stejny
 vypocet na druhe strane nosne, kde zadna ozvena pred odrazem neni.
 
+Kdyz se tak nic nenajde, hleda se kratka nebo pomala hlava u nosne a pod ni (search_near). Stopa
+tam rusi, proto se scita jen mimo ni a jen v okoli chvile, kdy ozvena u nosne zacina.
+
 Nalezena primka se pak presne zmeri tremi zpusoby: ve spektrogramu, ve waveletu a primo z I/Q.
 """
 from collections import namedtuple
@@ -21,7 +24,21 @@ MIN_SECONDS = 0.08
 INDEPENDENT = WINDOW / HOP / 2          # tolik sousednich oken se prekryva
 MIN_STRENGTH, OVER_NOISE = 9.0, 1.4
 
-Line = namedtuple('Line', 'strength slope crossing begin end')      # sklon v Hz/s, casy v s
+# Hledani u nosne; signal ma 4 kHz, aby se nepocitalo zbytecne
+NEAR_RATE, NEAR_DECIMATION = RATE / 6, 6
+NEAR_WINDOW, NEAR_HOP, NEAR_PADDED = 86, 16, 512    # okno 21 ms, krok 4 ms
+NEAR_SLOPES = 1500 * 1.15 ** np.arange(17)          # [Hz/s] do 14 kHz/s
+NEAR_HIGH_HZ = 900.0
+TRAIL_HZ = 110.0                        # tak daleko od stredu stopy uz jeji vykon nesaha
+NEAR_SPAN_HZ, NEAR_STEPS = 200.0, 6     # nejkratsi usek primky
+TRAIL_POWER, QUIET_POWER = 8.0, 4.0     # vykon u nosne: ozvena, ticho
+NEAR_STRENGTH = 9.0
+LINKED_STRENGTH, LINKED_OVER_NOISE = 8.0, 1.2   # kdyz se z jine stanice vi, kdy hlava byla
+SLOW = 4000.0                           # [Hz/s]
+WEAK = 15.0                             # slabsi primka mimo nosnou plati, jen kdyz po ni prijde stopa
+
+# sklon v Hz/s, casy v s; near rika, ze primku naslo hledani u nosne
+Line = namedtuple('Line', 'strength slope crossing begin end near', defaults=(False,))
 Track = namedtuple('Track', 'times shifts slope error crossing')
 
 
@@ -36,13 +53,12 @@ def _noise(power):
     return np.where(median > 0, median, np.inf) / np.log(2)
 
 
-def _best_span(excess, count):
+def _best_span(excess, count, shortest=int(MIN_SECONDS * RATE / HOP)):
     """Pro kazdy sloupec nejsilnejsi souvisly usek: (sila, zacatek, konec)."""
     total = np.concatenate([np.zeros((1, excess.shape[1])), np.cumsum(excess, axis=0)])
     known = np.concatenate([np.zeros((1, excess.shape[1])), np.cumsum(count, axis=0)])
     best = np.full(excess.shape[1], -np.inf)
     span = np.zeros((2, excess.shape[1]), int)
-    shortest = int(MIN_SECONDS * RATE / HOP)
     length = shortest
     while length <= len(excess):
         for start in range(0, len(excess) - length + 1, max(1, length // 5)):
@@ -95,14 +111,122 @@ def search(signal, around=None, reach=0.6, slope=None):
     return best
 
 
-def find_head(signal, around=None, slope=None):
-    """(primka, sum), kdyz je v zaznamu ozvena hlavy, jinak (None, sum)."""
-    line = search(signal, around, slope=slope)
+def _slow_copy(signal):
+    """Signal zpomaleny na NEAR_RATE; zacina o pul filtru pozdeji."""
+    taps = 97
+    n = np.arange(taps) - (taps - 1) / 2
+    low_pass = np.sinc(2 * 1700 / RATE * n) * np.hamming(taps)
+    frames = np.lib.stride_tricks.sliding_window_view(signal, taps)[::NEAR_DECIMATION]
+    return (frames @ (low_pass / low_pass.sum()).astype('f4')).astype('c8'), (taps - 1) / 2 / RATE
+
+
+def _onsets(level):
+    """Okna, ve kterych u nosne zacina ozvena a 64 ms pred ni bylo ticho."""
+    before = int(.064 * NEAR_RATE / NEAR_HOP)
+    loud = level > TRAIL_POWER
+    return np.array([i for i in range(before, len(level) - 3)
+                     if loud[i:i + 3].all() and not loud[i - 1] and np.median(level[i - before:i - 2]) < QUIET_POWER
+                     and loud[i - before:i - 2].mean() < .2], int)
+
+
+def search_near(signal, around=None, reach=0.7, slope=None):
+    """Totez co search v pasmu 900 Hz na obe strany nosne, bez uzkeho pasu, kde je stopa.
+
+    Hleda se jen kolem zacatku ozveny u nosne. Od vykonu se odecita silny vykon na
+    opacne strane stopy: praskani a okraje silne stopy jsou soumerne, hlava ne.
+    """
+    if len(signal) < RATE * .15:
+        return None
+    signal, delay = _slow_copy(signal.astype('c8'))
+    frames = np.lib.stride_tricks.sliding_window_view(signal, NEAR_WINDOW)[::NEAR_HOP]
+    middle = (np.arange(len(frames)) * NEAR_HOP + (NEAR_WINDOW - 1) / 2) / NEAR_RATE + delay
+    offsets = (np.arange(NEAR_WINDOW) - (NEAR_WINDOW - 1) / 2) / NEAR_RATE
+    taper = np.hanning(NEAR_WINDOW)
+    frequencies = np.fft.fftfreq(NEAR_PADDED, 1 / NEAR_RATE)
+    step = NEAR_RATE / NEAR_PADDED
+
+    plain = abs(np.fft.fft(frames * taper.astype('f4'), NEAR_PADDED, axis=1)) ** 2
+    plain = plain / _noise(plain)
+    beside = (abs(frequencies) > 950) & (abs(frequencies) < 1550)
+    crackle = np.maximum(np.median(plain[:, beside], axis=1) / np.log(2), 1)
+    close = np.flatnonzero(abs(frequencies) < 130)
+    peak = np.argmax(plain[:, close], axis=1)
+    level = plain[np.arange(len(plain)), close[peak]]
+    trail = np.where(level > TRAIL_POWER * crackle, frequencies[close][peak], 0)
+    trail = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(trail, 3, 'edge'), 7), axis=1)
+
+    crossings = np.arange(-.1, len(signal) / NEAR_RATE + .1, .002)
+    onsets = middle[_onsets(level)]
+    crossings = crossings[(abs(crossings[:, None] - onsets - .03) < .09).any(axis=1)]
+    if around is not None:
+        crossings = crossings[abs(crossings - around) < reach]
+    slopes = NEAR_SLOPES if slope is None else NEAR_SLOPES[(NEAR_SLOPES > slope * .6) & (NEAR_SLOPES < slope * 1.6)]
+    if not len(crossings):
+        return None
+    best = None
+    for k in slopes:
+        chirp = (taper * np.exp(1j * np.pi * k * offsets ** 2)).astype('c8')
+        power = abs(np.fft.fft(frames * chirp, NEAR_PADDED, axis=1)) ** 2
+        power = np.minimum(power / _noise(power) / crackle[:, None], MAX_POWER)
+        steps = np.arange(int(np.ceil(2 * NEAR_HIGH_HZ / k * NEAR_RATE / NEAR_HOP)))
+        times = crossings - NEAR_HIGH_HZ / k + steps[:, None] * NEAR_HOP / NEAR_RATE
+        column = np.round((times - middle[0]) * NEAR_RATE / NEAR_HOP).astype(int)
+        valid = (column >= 0) & (column < len(middle))
+        column = np.clip(column, 0, len(middle) - 1)
+        shift = k * (crossings - middle[column])
+        # Stopa se nasobenim opacne bezicim kmitoctem roztahne
+        valid &= abs(shift - trail[column]) > _trail_edge(k)
+        value = power[column, np.round(shift / step).astype(int) % NEAR_PADDED]
+        other = power[column, np.round((2 * trail[column] - shift) / step).astype(int) % NEAR_PADDED]
+        excess = np.where(valid, value - np.where(other > QUIET_POWER, other, 1), 0)
+        shortest = max(NEAR_STEPS, int(np.ceil(NEAR_SPAN_HZ / k * NEAR_RATE / NEAR_HOP)))
+        # Kazda strana zvlast, jinak by sklon urcovalo praskani pri zacatku stopy
+        for side in (shift > trail[column], shift < trail[column]):
+            strength, span = _best_span(np.where(side, excess, 0), valid & side, shortest)
+            i = int(np.argmax(strength))
+            if np.isfinite(strength[i]) and (best is None or strength[i] > best.strength):
+                best = Line(float(strength[i]), float(k), float(crossings[i]),
+                            float(times[span[0, i], i]), float(times[span[1, i] - 1, i]), True)
+    return best
+
+
+def _reaches_carrier(signal, crossing):
+    """Je u nosne kolem pruseciku slyset ozvena?"""
+    first = max(0, int((crossing - .1) * RATE))
+    signal = signal.astype('c8')
+    if len(signal) < first + WINDOW + 3 * HOP:
+        return False
+    close = abs(np.fft.fftfreq(PADDED, 1 / RATE)) < 130
+    noise = _noise(_spectra(signal, WINDOW, HOP, PADDED)[:, close])
+    level = (_spectra(signal[first:first + int(.4 * RATE)], WINDOW, HOP, PADDED)[:, close] / noise).max(axis=1)
+    return np.sort(level)[-3] > TRAIL_POWER
+
+
+def _trail_edge(slope):
+    return max(TRAIL_HZ, 55 + slope * NEAR_WINDOW / NEAR_RATE / 2)
+
+
+def _find(way, least, over_noise, signal, around, slope):
+    line = way(signal, around, slope=slope)
     if line is None:
         return None, None
-    mirrored = search(np.conj(signal), around, slope=slope)
+    mirrored = way(np.conj(signal), around, slope=slope)
     noise = mirrored.strength if mirrored else 0.0
-    return (line if line.strength > max(MIN_STRENGTH, OVER_NOISE * noise) else None), noise
+    return (line if line.strength > max(least, over_noise * noise) else None), noise
+
+
+def find_head(signal, around=None, slope=None):
+    """(primka, sum), kdyz je v zaznamu ozvena hlavy, jinak (None, sum)."""
+    line, noise = _find(search, MIN_STRENGTH, OVER_NOISE, signal, around, slope)
+    if line and line.strength < WEAK and not _reaches_carrier(signal, line.crossing):
+        line = None
+    # Z pomale hlavy zbude nad LOW_HZ jen kousek a sklon z nej nesedi
+    if line is None or line.slope < SLOW:
+        limits = (NEAR_STRENGTH, OVER_NOISE) if around is None else (LINKED_STRENGTH, LINKED_OVER_NOISE)
+        near, near_noise = _find(search_near, *limits, signal, around, slope)
+        if near and (line is None or near.strength > line.strength):
+            return near, near_noise
+    return line, noise
 
 
 # --- presne mereni nalezene primky -----------------------------------------------------
@@ -149,11 +273,11 @@ def wavelet_power(signal, centers, frequencies=WAVELET_HZ):
     return frequencies, result
 
 
-def _fit(times, shifts):
+def _fit(times, shifts, least=12, shortest=MIN_SECONDS * .7):
     """Primka bez odlehlych bodu: (pouzite body, sklon, chyba, prusecik s nosnou), nebo None."""
     used = np.ones(len(times), bool)
     for _ in range(6):
-        if used.sum() < 12:
+        if used.sum() < least:
             return None
         middle = times[used].mean()
         a, b = np.polyfit(times[used] - middle, shifts[used], 1)
@@ -163,7 +287,7 @@ def _fit(times, shifts):
         if (new == used).all():
             break
         used = new
-    if used.sum() < 12 or np.ptp(times[used]) < MIN_SECONDS * .7 or a >= 0:
+    if used.sum() < least or np.ptp(times[used]) < shortest or a >= 0:
         return None
     # Sousedni okna se prekryvaji, takze nezavislych bodu je jen zlomek
     independent = max(3.0, used.sum() * STEP / (FINE / 2))
@@ -174,10 +298,17 @@ def _fit(times, shifts):
 def measure(signal, line):
     """{metoda: Track} nalezene primky; metoda, ktera ji nezmeri, chybi."""
     signal = signal.astype('c8')
-    first = max(line.crossing - HIGH_HZ / line.slope, line.begin - .08)
-    centers = np.arange(int(first * RATE), int((line.crossing - LOW_HZ / line.slope) * RATE), STEP)
+    if line.near:
+        first, last = line.begin - .02, line.end + .02
+        low, high, visible = _trail_edge(line.slope), NEAR_HIGH_HZ, 4.0
+        least, shortest = 8, 100 / line.slope
+    else:
+        first, last = max(line.crossing - HIGH_HZ / line.slope, line.begin - .08), line.crossing - LOW_HZ / line.slope
+        low, high, visible = LOW_HZ - 60, HIGH_HZ + 60, VISIBLE
+        least, shortest = 12, MIN_SECONDS * .7
+    centers = np.arange(int(first * RATE), int(last * RATE), STEP)
     centers = centers[(centers >= WINDOW // 2) & (centers < len(signal) - WINDOW // 2)]
-    if len(centers) < 12:
+    if len(centers) < least:
         return {}
     times = centers / RATE
     powers = {'spectrogram': plain_power(signal, centers), 'wavelet': wavelet_power(signal, centers),
@@ -186,7 +317,8 @@ def measure(signal, line):
     for method in METHODS:
         frequencies, power = powers[method]
         near = abs(frequencies - line.slope * (line.crossing - times)[:, None]) < NEAR_HZ
-        near &= (frequencies >= LOW_HZ - 60) & (frequencies <= HIGH_HZ + 60)
+        distance = abs(frequencies) if line.near else frequencies
+        near &= (distance >= low) & (distance <= high)
         near[:, [0, -1]] = False
         peak = np.argmax(np.where(near, power, -1), axis=1)
         rows = np.arange(len(times))
@@ -196,10 +328,12 @@ def measure(signal, line):
             part = np.where((height >= left) & (height >= right) & (height > 0),
                             .5 * (left - right) / (left - 2 * height + right), 0)
         shifts = frequencies[peak] + np.nan_to_num(part) * (frequencies[1] - frequencies[0])
-        good = near.any(axis=1) & (height > VISIBLE)
-        fit = _fit(times[good], shifts[good]) if good.sum() >= 12 else None
+        good = near.any(axis=1) & (height > visible)
+        if line.near:
+            good &= (height >= left) & (height >= right)     # na kraji pasu je jen okraj stopy
+        fit = _fit(times[good], shifts[good], least, shortest) if good.sum() >= least else None
         if fit:
             used, slope, error, crossing = fit
-            if abs(slope / line.slope - 1) < .3:
+            if abs(slope / line.slope - 1) < (.5 if line.near else .3):     # kratky usek urci sklon jen zhruba
                 tracks[method] = Track(times[good][used], shifts[good][used], float(slope), float(error), float(crossing))
     return tracks

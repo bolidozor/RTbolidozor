@@ -132,7 +132,9 @@ nich. Každý je ve složce `/storage/multibolids/<rok>/<měsíc>/<id multibolid
 stanice, dohromady asi 100 KB. Na webu jsou na stejné adrese, dává je nginx serveru, a jsou veřejné.
 
 Ozvěna hlavy se hledá přímo v `raws.fits` bez znalosti dráhy (`head_echo.py`). Měří se sklon poklesu kmitočtu
-a čas, kdy protne nosnou. Rychlost v km/s se počítá jen u meteorů spárovaných s GMN.
+a čas, kdy protne nosnou. Krátká nebo pomalá hlava se hledá i do 900 Hz od nosné na obě strany, jen při
+začátku stopy. U stanice, kde se nenajde, se hledá ještě jednou podle času a sklonu z jiné stanice
+(`linked` v `report.json`). Rychlost v km/s se počítá jen u meteorů spárovaných s GMN.
 
 Dělají se jen multibolidy ve stavu `precise`, vždy od nejnovějších: ty, které balíček nemají, a ty, kterým se od
 jeho poslední kontroly změnily nahrávky nebo shoda s GMN. Balíček zrušeného multibolidu se smaže. Jeden report

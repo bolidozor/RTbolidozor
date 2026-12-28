@@ -32,7 +32,7 @@ REPORTS_URL = '/storage/multibolids'       # stejna adresa na webu, dava ji ngin
 STORAGE_PROOF = '/storage/support/rmob'     # je na ulozisti; bez nej neni pripojene
 GROUP = 1005                                # bolidozor
 
-VERSION = 1                                 # po zmene vypoctu se balicky delaji znovu
+VERSION = 2                                 # po zmene vypoctu se balicky delaji znovu
 STATE_KEY = 'reports'
 LOCK_KEY = 7302614                          # zamek celeho behu, rucniho i planovaneho
 
@@ -98,6 +98,7 @@ class Station:
         self.event, self.timing, self.match_row = event, timing, match_row
         self.start = self.signal = self.line = self.noise = None
         self.tracks = {}
+        self.linked = False                 # hlava se nasla az podle jine stanice
 
     @property
     def calibrated(self):
@@ -129,7 +130,7 @@ class Station:
         if line:
             tracks = head_echo.measure(self.signal, line)
             if tracks:
-                self.line, self.tracks = line, tracks
+                self.line, self.tracks, self.linked = line, tracks, crossing is not None
 
     @property
     def best(self):
@@ -156,6 +157,13 @@ def find_heads(stations):
         if s.calibrated and (far or not s.line):
             s.line, s.tracks = None, {}
             s.find(leader.crossing, leader.best.slope)
+        elif s.calibrated and s.line.near and s is not leader:
+            # Kratka hlava u nosne ma nejisty sklon; s napovedou se casto najde i jeji delsi cast
+            before = s.line, s.tracks, s.noise
+            s.find(leader.crossing, leader.best.slope)
+            if s.line is before[0] or s.line.near:
+                s.line, s.tracks, s.noise = before
+                s.linked = False
 
 
 def _onset(signal):
@@ -339,7 +347,7 @@ def build(multibolid, events=None, match=None, timings=None):
                 'head': None, 'cameras': None, 'pictures': None, 'echo': _echo(s, zero)}
         if s.line:
             item['head'] = {
-                'strength': round(s.line.strength, 1), 'noise': round(s.noise, 1),
+                'strength': round(s.line.strength, 1), 'noise': round(s.noise, 1), 'linked': s.linked,
                 'methods': {method: {
                     'slope': round(t.slope, 1), 'error': round(t.error, 1),
                     'crossing': round(s.start + t.crossing - zero, 5),
