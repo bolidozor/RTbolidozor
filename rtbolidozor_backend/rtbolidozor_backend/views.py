@@ -11,7 +11,7 @@ from rest_framework.pagination import PageNumberPagination
 
 from .metadata import patch, validate_metadata
 from .models import GmnMatch, GmnRecording, Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
-from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, StationWithMetadataSerializer, SnapshotSerializer, MultiStationEventSerializer, MultiStationEventDetailSerializer, EventSerializer, TimeStatisticsSerializer
+from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, StationWithMetadataSerializer, SnapshotSerializer, MultiStationEventSerializer, MultiStationEventWithDopplerSerializer, MultiStationEventDetailSerializer, EventSerializer, TimeStatisticsSerializer
 from .snapshot_times import snapshots_between
 from rest_framework import generics
 from django.core.exceptions import ValidationError
@@ -165,7 +165,11 @@ class MultiStationEventViewSet(APIView):
         else:
             events = events.exclude(status='cancelled')
         result_page = paginator.paginate_queryset(events, request)
-        serializer = (MultiStationEventDetailSerializer if id_param else MultiStationEventSerializer)(result_page, many=True)
+        # Dlouhy seznam pro casovou osu by z uloziste cetl zbytecne moc
+        with_doppler = request.query_params.get('doppler') and paginator.page_size <= 100
+        kind = (MultiStationEventDetailSerializer if id_param else
+                MultiStationEventWithDopplerSerializer if with_doppler else MultiStationEventSerializer)
+        serializer = kind(result_page, many=True)
         return paginator.get_paginated_response(serializer.data)
 
     @staticmethod

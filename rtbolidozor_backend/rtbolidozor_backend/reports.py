@@ -15,6 +15,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
 import numpy as np
 from django.db import connection
@@ -59,6 +60,21 @@ def link(multibolid):
     except OSError:
         return None
     return f'{REPORTS_URL}/{name}?v={int(made)}'
+
+
+@lru_cache(maxsize=2000)
+def _count_heads(path, made):
+    with open(path, encoding='utf-8') as f:
+        return len({s['station'] for s in json.load(f)['stations'] if s['head'] and s['head']['methods']})
+
+
+def head_stations(multibolid):
+    """Na kolika stanicich se zmerila ozvena hlavy, nebo None, kdyz balicek jeste neni."""
+    path = os.path.join(REPORTS_DIR, directory(multibolid), 'report.json')
+    try:
+        return _count_heads(path, os.stat(path).st_mtime_ns)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 # --- mereni ----------------------------------------------------------------------------

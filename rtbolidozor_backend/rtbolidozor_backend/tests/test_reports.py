@@ -126,6 +126,31 @@ class PackageTest(Storage, TestCase):
         self.assertTrue(reports.make(multibolid))
         self.assertFalse([name for name in os.listdir(folder) if name.startswith('CCC')])
 
+    def test_counts_stations_with_a_measured_head(self):
+        multibolid = self.multibolid()
+        address = '/api/v1/multiStationEvent/'
+
+        def counts():
+            return [self.client.get(address, query).json()['results'][0]['doppler_stations']
+                    for query in ({'id': multibolid.pk}, {'doppler': 1})]
+        self.assertEqual(counts(), [None, None])
+        reports.make(multibolid)
+        self.assertEqual(counts(), [2, 2])
+        path = os.path.join(self.target, reports.directory(multibolid), 'report.json')
+        content = self.read(multibolid)
+        for station in content['stations']:
+            station['head'] = None
+        with open(path, 'w') as f:
+            json.dump(content, f)
+        os.utime(path, (1, 1))
+        self.assertEqual(counts(), [0, 0])
+        with open(path, 'w') as f:
+            f.write('{')
+        self.assertEqual(counts(), [None, None])
+        # Dlouhy seznam ani seznam bez dotazu na ulozisti nic nehleda
+        for query in ({}, {'doppler': 1, 'page_size': 500}):
+            self.assertNotIn('doppler_stations', self.client.get(address, query).json()['results'][0])
+
     def test_missing_recordings_leave_the_station_without_pictures(self):
         multibolid = self.multibolid()
         for name in os.listdir(self.directory):

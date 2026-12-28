@@ -128,12 +128,24 @@ class MultiStationEventSerializer(serializers.ModelSerializer):
         fields = ['id', 'timestamp', 'status', 'changed_at', 'metadata', 'events', 'gmn']
 
 
-class MultiStationEventDetailSerializer(MultiStationEventSerializer):
+class MultiStationEventWithDopplerSerializer(MultiStationEventSerializer):
+    """S poctem zmerenych stanic, ktery se cte z uloziste; jen kdyz si o nej web rekne."""
+    doppler_stations = serializers.SerializerMethodField(
+        help_text="At how many stations the head echo was measured, null until the report is made")
+
+    class Meta(MultiStationEventSerializer.Meta):
+        fields = MultiStationEventSerializer.Meta.fields + ['doppler_stations']
+
+    def get_doppler_stations(self, multibolid) -> int | None:
+        return reports.head_stations(multibolid)
+
+
+class MultiStationEventDetailSerializer(MultiStationEventWithDopplerSerializer):
     """Jeden multibolid; jen u nej se na ulozisti hleda report."""
     report = serializers.SerializerMethodField(help_text="Address of report.json with the measurements, null until it is made")
 
-    class Meta(MultiStationEventSerializer.Meta):
-        fields = MultiStationEventSerializer.Meta.fields + ['report']
+    class Meta(MultiStationEventWithDopplerSerializer.Meta):
+        fields = MultiStationEventWithDopplerSerializer.Meta.fields + ['report']
 
     def get_report(self, multibolid):
         return reports.link(multibolid)

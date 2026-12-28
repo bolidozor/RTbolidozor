@@ -141,16 +141,34 @@ describe('event browser', () => {
 })
 
 describe('multi-station events', () => {
-  const groups = [group('abc', [event(1, '2026-12-27T10:15:00Z'), event(2, '2026-12-27T10:15:01Z')])]
+  const groups = [group('abc', [event(1, '2026-12-27T10:15:00Z'), event(2, '2026-12-27T10:15:01Z', station('BBB-R1'))])]
 
   it('lists groups page by page', async () => {
     const requests = mockApi({ '/api/v1/multiStationEvent/': page(groups, { next: 'more' }) })
     const { address } = renderApp('/multibolid')
-    expect(await screen.findByText(/, 2 stations/)).toBeInTheDocument()
+    expect(await screen.findByText('Doppler measured')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Newer' })[0]).toBeDisabled()
     await userEvent.click(screen.getAllByRole('button', { name: 'Older' })[0])
     expect(address()).toBe('/multibolid?page=2')
-    expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=2')
+    expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=2&doppler=1')
+  })
+
+  it('counts stations, cameras and measured stations, and tells unknown from zero', async () => {
+    const twice = group('more', [...groups[0].events, event(3, '2026-12-27T10:15:02Z')])
+    mockApi({
+      '/api/v1/multiStationEvent/': page([
+        { ...groups[0], doppler_stations: null },
+        { ...groups[0], id: 'none', doppler_stations: 0 },
+        { ...twice, gmn: [gmnMatch(twice.events)], doppler_stations: 1 },
+      ]),
+    })
+    renderApp('/multibolid')
+    await screen.findAllByText('Doppler measured')
+    expect(screen.getAllByRole('article').map((card) => card.querySelector('.group-counts')!.textContent)).toEqual([
+      'Stations2GMN camerasno matchDoppler measurednot processed',
+      'Stations2GMN camerasno matchDoppler measured0 of 2',
+      'Stations2GMN cameras5Doppler measured1 of 2',
+    ])
   })
 
   it('opens the page of one event from the list', async () => {
@@ -188,7 +206,7 @@ describe('state of a multi-station event', () => {
     expect(path).toHaveTextContent('101 %')
     expect(path).toHaveTextContent('not measurable')
     await userEvent.click(screen.getByRole('button', { name: 'Seen by cameras' }))
-    await waitFor(() => expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=1&gmn=1'))
+    await waitFor(() => expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=1&gmn=1&doppler=1'))
     expect(screen.getByRole('link', { name: 'Download CSV' })).toHaveAttribute('href', '/api/v1/gmnMatch.csv')
   })
 })
@@ -224,8 +242,10 @@ describe('page of a multi-station event', () => {
   })
 
   it('shows the path, the side view and what each station measured', async () => {
-    mockApi(answer({ gmn: [gmnMatch([a, b])] }))
+    mockApi(answer({ gmn: [gmnMatch([a, b])], doppler_stations: 2 }))
     renderApp('/multibolid/abc')
+    expect((await screen.findByText('Doppler measured')).parentElement).toHaveTextContent('2 of 2')
+    expect(screen.getByText('GMN cameras').parentElement).toHaveTextContent('5')
     expect(await screen.findByRole('region', { name: 'Map of the meteor and the stations' })).toHaveTextContent('GRAVES')
     expect(await screen.findByRole('region', { name: 'Side view' })).toBeInTheDocument()
     expect(await screen.findByRole('region', { name: 'Path seen by cameras' })).toHaveTextContent('PER')

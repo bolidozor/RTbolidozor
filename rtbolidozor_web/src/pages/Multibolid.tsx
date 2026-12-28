@@ -5,6 +5,7 @@ import { multibolidLink } from '../lib/meteor'
 import { formatClock, formatDate, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
 import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
+import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
 import './Multibolid.css'
 import { GroupStatus, Icon, Notice, PageHead, Segmented } from './ui'
@@ -23,9 +24,9 @@ function Group({ group }: { group: MultiStationEvent }) {
             <Link to={multibolidLink(group.id)}>{formatClock(timestamp)} UTC</Link>
           </h2>
           <p className="muted">
-            {formatDate(timestamp)}, {events.length} station{events.length === 1 ? '' : 's'}{' '}
-            <GroupStatus group={group} />
+            {formatDate(timestamp)} <GroupStatus group={group} />
           </p>
+          <GroupCounts group={group} />
         </div>
         <div className="actions">
           <Link to={multibolidLink(group.id)} className="button">
@@ -118,7 +119,7 @@ function List() {
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1)
   const withCameras = params.get('gmn') === '1'
   const filter: Record<string, string> = withCameras ? { gmn: '1' } : {}
-  const query = new URLSearchParams({ page: String(page), ...filter })
+  const query = new URLSearchParams({ page: String(page), ...filter, doppler: '1' })
   const { data, loading, error } = useJson<Page<MultiStationEvent>>(`/api/v1/multiStationEvent/?${query}`)
 
   const goTo = (target: number) => {

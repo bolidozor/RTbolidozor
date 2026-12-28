@@ -5,6 +5,7 @@ import { formatError, multibolidLink, OTHER_COLOR, recordingBars, reflectionOf, 
 import { formatClock, formatDateTime, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
 import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
+import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
 import './Multibolid.css'
 import './MultibolidDetail.css'
@@ -152,9 +153,9 @@ function Detail({ group }: { group: MultiStationEvent }) {
   return (
     <>
       <PageHead title={formatDateTime(timestamp)}>
-        Heard by {events.length} station{events.length === 1 ? '' : 's'} at the same moment
-        {matches.length > 0 && ' and seen by cameras'}. <GroupStatus group={group} />
+        One meteor heard by several stations at the same moment. <GroupStatus group={group} />
       </PageHead>
+      <GroupCounts group={group} />
       <div className="actions">
         <Link to={`/snapView?time=${toSeconds(parseUtc(timestamp)!)}`} className="button">
           Snapshots

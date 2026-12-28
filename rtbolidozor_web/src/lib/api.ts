@@ -52,6 +52,8 @@ export interface MultiStationEvent {
   gmn?: GmnMatch[]
   /** Address of the MeteorReport. Only when one event is asked for, null until it is made. */
   report?: string | null
+  /** At how many stations the head echo was measured, null until the report is made. Only when asked for. */
+  doppler_stations?: number | null
 }
 
 /** Path of a meteor from the Global Meteor Network. Heights in km, speeds in km/s. */

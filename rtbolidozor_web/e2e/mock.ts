@@ -34,7 +34,7 @@ const heard: MeteorEvent[] = events.slice(1, 6).map((event, i) => ({
   duration: [5.2, 3.1, 6.4, 4.4, 2.2][i],
 }))
 const groups = [
-  { ...group('11111111-1111-4111-8111-111111111111', heard), gmn: [gmnMatch(heard, { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true }, report: REPORT_URL },
+  { ...group('11111111-1111-4111-8111-111111111111', heard), gmn: [gmnMatch(heard, { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true }, report: REPORT_URL, doppler_stations: 4 },
   group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)),
   group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
 ]
