@@ -23,8 +23,10 @@ BROKEN = RecentFiles(60, 45, NOW)
 
 
 class DecideStatusTest(SimpleTestCase):
-    def check(self, status, age, recent, expected):
-        self.assertEqual(decide_status(status, NOW - age, recent, NOW), expected)
+    def check(self, status, age, recent, expected, sends_data=None):
+        if sends_data is None:
+            sends_data = recent.total > 0
+        self.assertEqual(decide_status(status, NOW - age, recent, sends_data, NOW), expected)
 
     def test_age_of_last_valid_snapshot(self):
         for status in ('active', 'inactive', 'offline', 'error'):
@@ -38,6 +40,13 @@ class DecideStatusTest(SimpleTestCase):
         self.check('offline', timedelta(days=30), BROKEN, 'error')
         self.check('active', timedelta(minutes=1), RecentFiles(60, 10, NOW), 'active')
         self.check('active', timedelta(minutes=1), RecentFiles(2, 2, None), 'active')
+
+    def test_data_without_snapshots(self):
+        for age in (timedelta(days=2), timedelta(days=8)):
+            self.check('offline', age, NO_FILES, 'error', sends_data=True)
+        self.check('active', timedelta(hours=1), NO_FILES, 'active', sends_data=True)
+        self.check('pending', timedelta(days=9999), NO_FILES, 'pending', sends_data=True)
+        self.check('retired', timedelta(days=9999), NO_FILES, 'retired', sends_data=True)
 
     def test_pending_waits_for_valid_data(self):
         self.check('pending', timedelta(days=9999), NO_FILES, 'pending')
@@ -75,6 +84,20 @@ class UpdateStationsTest(TestCase):
     def status(self, name):
         update_all_stations(self.root)
         return Station.objects.get(pk=name).status
+
+    def test_station_sending_only_metadata(self):
+        """NACHODSKO-R5: snimky chybi tyden, hodinova meta.csv chodi dal."""
+        self.station('NACHODSKO-R5')
+        self.write('NACHODSKO-R5', NOW - timedelta(days=7, hours=1))
+        hour = (NOW - timedelta(hours=1)).replace(minute=0, second=0)
+        path = os.path.join(self.root, 'OBS', 'NACHODSKO-R5', 'data', f'{hour:%Y/%m/%d}')
+        os.makedirs(path)
+        path = os.path.join(path, f'{hour:%Y%m%d%H}0000_NACHODSKO-R5_meta.csv')
+        with open(path, 'w') as f:
+            f.write('file; noise\n')
+        self.assertEqual(self.status('NACHODSKO-R5'), 'error')
+        os.remove(path)
+        self.assertEqual(self.status('NACHODSKO-R5'), 'offline')
 
     def test_working_station(self):
         self.station('DDMTREBIC-R4', 'offline')

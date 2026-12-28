@@ -23,9 +23,9 @@ Každý task je chráněn Redis zámkem — pokud ještě běží předchozí in
 | Stav | Kdy nastane |
 |------|-------------|
 | `active` | poslední platný snímek je mladší než 1 den |
-| `inactive` | poslední platný snímek je starý 1 až 7 dní |
-| `offline` | poslední platný snímek je starší než 7 dní, nebo žádný není |
-| `error` | za poslední den přišlo aspoň 5 snímků a nejméně polovina z posledních 60 je prázdná nebo neúplná |
+| `inactive` | poslední platný snímek je starý 1 až 7 dní a stanice neposílá ani jiná data |
+| `offline` | poslední platný snímek je starší než 7 dní, nebo žádný není, a stanice neposílá ani jiná data |
+| `error` | za poslední den přišlo aspoň 5 snímků a nejméně polovina z posledních 60 je prázdná nebo neúplná; nebo stanice za poslední den poslala data (třeba meta.csv), ale žádný platný snímek |
 | `pending` | nová stanice; na `active` se přepne sama po prvních platných datech |
 | `maintenance`, `retired`, `replaced` | nastavuje se jen ručně v adminu, automatika je nemění |
 
