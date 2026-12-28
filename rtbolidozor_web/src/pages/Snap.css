@@ -1,0 +1,64 @@
+.snap-view {
+  .time-bar {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+
+    .field {
+      flex: 0 1 260px;
+    }
+    .button {
+      padding: 0;
+    }
+  }
+
+  .columns {
+    --image: clamp(130px, 21dvh, 240px);
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min(72%, 280px);
+    gap: 12px;
+    overflow-x: auto;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--gutter);
+
+    li {
+      scroll-snap-align: start;
+      padding: 14px;
+    }
+    h2,
+    p {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    h2 {
+      font-size: 1.05rem;
+    }
+  }
+
+  .frame {
+    position: relative;
+    height: calc(var(--image) * 3);
+    margin-top: 10px;
+    overflow: hidden;
+    border-radius: 8px;
+    background: #000;
+
+    img {
+      display: block;
+      width: 100%;
+      height: var(--image);
+      object-fit: fill;
+    }
+    /* The selected time. */
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 50% 0 auto;
+      border-top: 2px solid var(--yellow);
+    }
+  }
+}

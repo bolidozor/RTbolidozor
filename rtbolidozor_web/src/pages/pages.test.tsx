@@ -1,0 +1,231 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { event, group, observatory, page, snapshot, station, stationSnapshots, stats } from '../test/data'
+import { mockApi, renderApp } from '../test/render'
+
+// jsdom cannot draw SVG charts; the chart data has its own tests.
+vi.mock('react-apexcharts', () => ({
+  default: ({ series }: { series: { name: string }[] }) => <div data-testid="chart">{series[0].name}</div>,
+}))
+
+const EVENTS = '/events?from=2026-12-27T10:00&to=2026-12-27T11:00'
+
+describe('application', () => {
+  it('shows the home page and follows the menu', async () => {
+    const { address } = renderApp('/')
+    expect(screen.getByRole('heading', { level: 1, name: /Hear meteors/ })).toBeInTheDocument()
+    await userEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'About' }))
+    expect(screen.getByRole('heading', { name: 'About Bolidozor' })).toBeInTheDocument()
+    expect(address()).toBe('/about')
+  })
+
+  it('opens and closes the menu on small screens', async () => {
+    renderApp('/')
+    const menu = within(screen.getByRole('navigation', { name: 'Mobile' }))
+    const more = menu.getByRole('button', { name: 'More' })
+    expect(menu.queryByRole('link', { name: 'Contact' })).not.toBeInTheDocument()
+    await userEvent.click(more)
+    await userEvent.click(menu.getByRole('link', { name: 'Contact' }))
+    expect(screen.getByRole('heading', { name: 'Get in touch' })).toBeInTheDocument()
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('says when a page does not exist', () => {
+    renderApp('/nothing')
+    expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
+  })
+})
+
+describe('event browser', () => {
+  const events = [
+    event(1, '2026-12-27T10:15:00Z'),
+    event(2, '2026-12-27T10:30:00Z', station('BBB-R1')),
+  ]
+  const answers = {
+    '/api/v1/events/': page(events),
+    '/api/v1/multiStationEvent/': page([group('g', events)]),
+    '/api/v1/snapshots/': [stationSnapshots(station('AAA-R1'), [snapshot(7, '2026-12-27T10:15:00Z')])],
+  }
+  const dot = (name: RegExp) => screen.findByRole('button', { name })
+
+  it('opens an hour that ended two hours ago when the address has no window', async () => {
+    const requests = mockApi(answers)
+    const { address } = renderApp('/events')
+    await screen.findByText('2 events from 2 stations')
+    const params = new URL(requests.find((url) => url.startsWith('/api/v1/events/'))!, 'http://x').searchParams
+    const [from, to] = ['from', 'to'].map((name) => Date.parse(params.get(name)!))
+    expect(to - from).toBe(3_600_000)
+    expect(Math.abs(Date.now() - 7_200_000 - to)).toBeLessThan(120_000)
+    expect(address()).toMatch(/^\/events\?from=.+&to=.+/)
+  })
+
+  it('shows the detail of the event the visitor picks', async () => {
+    mockApi(answers)
+    const { address } = renderApp(EVENTS)
+    await userEvent.click(await dot(/Station AAA-R1/))
+    const detail = screen.getByRole('article')
+    expect(within(detail).getByText('26543.2 Hz')).toBeInTheDocument()
+    expect(within(detail).getByText('1_AAA-R1')).toBeInTheDocument()
+    expect(await within(detail).findByAltText('Snapshot')).toHaveAttribute(
+      'src',
+      '/f.png?http://space.astro.cz/bolidozor/7_snap.fits',
+    )
+    expect(address()).toBe(`${EVENTS}&selected=1`)
+
+    await userEvent.click(await dot(/Station BBB-R1/))
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(await screen.findByText('No snapshot')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close detail' }))
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(address()).toBe(EVENTS)
+  })
+
+  it('steps through events in the order of time', async () => {
+    mockApi(answers)
+    const { address } = renderApp(`${EVENTS}&selected=1`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Next event' }))
+    expect(address()).toBe(`${EVENTS}&selected=2`)
+    expect(screen.getByRole('button', { name: 'Next event' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Previous event' })).toBeEnabled()
+  })
+
+  it('opens the events named in the address and lets more be added', async () => {
+    mockApi(answers)
+    const { address } = renderApp(`${EVENTS}&selected=1,2`)
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
+    expect(screen.getByRole('button', { name: 'Multi' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(await dot(/Station AAA-R1/))
+    expect(address()).toBe(`${EVENTS}&selected=2`)
+  })
+
+  it('moves and resizes the window', async () => {
+    mockApi(answers)
+    const { address } = renderApp(EVENTS)
+    await userEvent.click(await screen.findByRole('button', { name: 'Shift forward' }))
+    expect(address()).toBe('/events?from=2026-12-27T10:30&to=2026-12-27T11:30')
+    await userEvent.click(screen.getByRole('button', { name: '6 h' }))
+    expect(address()).toBe('/events?from=2026-12-27T10:30&to=2026-12-27T16:30')
+  })
+
+  it('says when there are no events and when loading fails', async () => {
+    mockApi({ ...answers, '/api/v1/events/': page([]) })
+    renderApp(EVENTS)
+    expect(await screen.findByText(/No events in this window/)).toBeInTheDocument()
+
+    mockApi({ ...answers, '/api/v1/events/': new Error() })
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByText(/The server answered 500/)).toBeInTheDocument()
+  })
+
+  it('says when the window has more events than the server sends', async () => {
+    mockApi({ ...answers, '/api/v1/events/': page(events, { count: 1500 }) })
+    renderApp(EVENTS)
+    expect(await screen.findByText('First 2 of 1500 events from 2 stations')).toBeInTheDocument()
+  })
+})
+
+describe('multi-station events', () => {
+  const groups = [group('abc', [event(1, '2026-12-27T10:15:00Z'), event(2, '2026-12-27T10:15:01Z')])]
+
+  it('lists groups page by page', async () => {
+    const requests = mockApi({ '/api/v1/multiStationEvent/': page(groups, { next: 'more' }) })
+    const { address } = renderApp('/multibolid')
+    expect(await screen.findByText(/, 2 stations/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Newer' })[0]).toBeDisabled()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Older' })[0])
+    expect(address()).toBe('/multibolid?page=2')
+    expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=2')
+  })
+
+  it('shows one group by its permalink', async () => {
+    const requests = mockApi({ '/api/v1/multiStationEvent/': page(groups) })
+    renderApp('/multibolid?id=abc')
+    await userEvent.click(await screen.findByText('Times and files'))
+    expect(screen.getByRole('table')).toHaveTextContent('0.500 s')
+    expect(requests).toEqual(['/api/v1/multiStationEvent/?id=abc'])
+    expect(screen.queryByRole('button', { name: 'Older' })).not.toBeInTheDocument()
+  })
+})
+
+describe('snapshot viewer', () => {
+  it('moves by a minute and keeps the time in the address', async () => {
+    const requests = mockApi({
+      '/api/v1/snapshots/': [stationSnapshots(station('AAA-R1'), [snapshot(7, '2026-12-27T10:15:00Z')])],
+    })
+    const { address } = renderApp('/snapView?time=2026-12-27T10:15:30')
+    expect(await screen.findByRole('heading', { name: 'Station AAA-R1' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'One minute earlier' }))
+    expect(address()).toBe('/snapView?time=2026-12-27T10:14:30')
+    await waitFor(() => expect(requests.at(-1)).toBe('/api/v1/snapshots/20261227T101430/'))
+  })
+
+  it('says when there is no data', async () => {
+    mockApi({ '/api/v1/snapshots/': [] })
+    renderApp('/SnapView?time=2026-12-27T10:15:30')
+    expect(await screen.findByText(/No data for 2026-12-27 10:15:30 UTC/)).toBeInTheDocument()
+  })
+})
+
+describe('stations', () => {
+  it('lists observatories with charts of active stations only', async () => {
+    mockApi({
+      '/api/v1/observatories/': [
+        observatory('AAA', [station('AAA-R1', 'retired')]),
+        observatory('BBB', [station('BBB-R1')]),
+      ],
+    })
+    renderApp('/stations')
+    const headings = await screen.findAllByRole('heading', { level: 3 })
+    expect(headings.map((h) => h.textContent)).toEqual([
+      expect.stringContaining('BBB'),
+      expect.stringContaining('AAA'),
+    ])
+    expect(screen.getAllByAltText(/RMOB/)).toHaveLength(1)
+  })
+})
+
+describe('statistics', () => {
+  it('shows the summary for the chosen period and station', async () => {
+    mockApi({ '/api/v1/stats/': stats })
+    renderApp('/stats')
+    expect(await screen.findByText('Detections per day, last 365 days')).toBeInTheDocument()
+    expect(screen.getByText('1.23 s')).toBeInTheDocument()
+    expect(screen.getByText('20')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Month' }))
+    expect(screen.getByText('10')).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Station'), 'AAA-R1')
+    expect(screen.getAllByTestId('chart')[0]).toHaveTextContent('AAA-R1')
+  })
+})
+
+describe('map', () => {
+  it('highlights an observatory when it detects a meteor', async () => {
+    let socket: { onmessage?: (event: { data: string }) => void } = {}
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        onmessage?: (event: { data: string }) => void
+        constructor() {
+          // eslint-disable-next-line @typescript-eslint/no-this-alias
+          socket = this
+        }
+        close() {}
+      },
+    )
+    mockApi({
+      '/api/v1/observatories/': [
+        observatory('AAA', [station('AAA-R1')]),
+        observatory('BBB', [station('BBB-R1')]),
+      ],
+    })
+    const { container } = renderApp('/map')
+    await waitFor(() => expect(container.querySelectorAll('.marker.inactive')).toHaveLength(2))
+    act(() => socket.onmessage!({ data: '{"message":{"observatory":"BBB"}}' }))
+    expect(container.querySelectorAll('.marker.event')).toHaveLength(1)
+    expect(container.querySelectorAll('.marker.inactive')).toHaveLength(1)
+    expect(within(screen.getByLabelText('Live detections')).getByRole('listitem')).toHaveTextContent('BBB')
+  })
+})

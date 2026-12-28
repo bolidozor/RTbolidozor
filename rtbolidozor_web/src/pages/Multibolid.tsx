@@ -1,0 +1,126 @@
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
+import { previewUrl, type MultiStationEvent, type Page } from '../lib/api'
+import { formatClock, formatDate, parseUtc, toSeconds } from '../lib/time'
+import { eventsLink } from '../lib/timeline'
+import { useJson } from '../lib/useJson'
+import './Multibolid.css'
+import { Icon, Notice, PageHead } from './ui'
+
+function Group({ group }: { group: MultiStationEvent }) {
+  const [zoom, setZoom] = useState(false)
+  const { events, timestamp } = group
+
+  return (
+    <article className="card">
+      <header>
+        <div>
+          <h2 className="numeric">{formatClock(timestamp)} UTC</h2>
+          <p className="muted">
+            {formatDate(timestamp)}, {events.length} station{events.length === 1 ? '' : 's'}
+          </p>
+        </div>
+        <div className="actions">
+          <Link to={`/multibolid?id=${group.id}`} className="button" aria-label="Permalink" title="Permalink">
+            <Icon name="link" />
+          </Link>
+          <button type="button" className="button" aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
+            {zoom ? 'Smaller' : 'Larger'}
+          </button>
+          <Link to={`/snapView?time=${toSeconds(parseUtc(timestamp)!)}`} className="button">
+            Snapshots
+          </Link>
+          {events.length > 0 && (
+            <Link to={eventsLink(group)} className="button">
+              Open in events
+            </Link>
+          )}
+        </div>
+      </header>
+
+      <ul className={`recordings ${zoom ? 'zoom' : ''}`} tabIndex={0} aria-label="Recordings">
+        {events.map((event) => (
+          <li key={event.id}>
+            {event.met_file && (
+              <img
+                src={previewUrl(event.met_file)}
+                alt={`Detection by ${event.station.name}`}
+                className="recording"
+                loading="lazy"
+              />
+            )}
+            <strong>{event.station.name}</strong>
+            {event.duration !== null && <span className="muted numeric"> {event.duration.toFixed(2)} s</span>}
+          </li>
+        ))}
+      </ul>
+
+      <details>
+        <summary>Times and files</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>Station</th>
+              <th>Start (UTC)</th>
+              <th>Length</th>
+              <th>FITS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {events.map((event) => (
+              <tr key={event.id}>
+                <td>{event.station.identifier}</td>
+                <td className="numeric">{formatClock(event.obs_start_time)}</td>
+                <td className="numeric">{event.duration !== null ? `${event.duration.toFixed(3)} s` : '—'}</td>
+                <td>
+                  {event.met_file && <a href={event.met_file.link}>met</a>}{' '}
+                  {event.raw_file && <a href={event.raw_file.link}>raw</a>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
+    </article>
+  )
+}
+
+export default function Multibolid() {
+  const [params, setParams] = useSearchParams()
+  const id = params.get('id')
+  const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1)
+  const query = new URLSearchParams(id ? { id } : { page: String(page) })
+  const { data, loading, error } = useJson<Page<MultiStationEvent>>(`/api/v1/multiStationEvent/?${query}`)
+
+  const goTo = (target: number) => {
+    setParams({ page: String(target) })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+  const pagination = (
+    <div className="pagination">
+      <button type="button" className="button" disabled={loading || page <= 1} onClick={() => goTo(page - 1)}>
+        <Icon name="left" /> Newer
+      </button>
+      <span className="muted">Page {page}</span>
+      <button type="button" className="button" disabled={loading || !data?.next} onClick={() => goTo(page + 1)}>
+        Older <Icon name="right" />
+      </button>
+    </div>
+  )
+
+  return (
+    <div className="page multibolid-view">
+      <PageHead title="Multi-station events">Meteors that several stations heard at the same moment.</PageHead>
+      {id && <Link to="/multibolid">Show all multi-station events</Link>}
+      {loading && !data && <Notice>Loading…</Notice>}
+      {error && <Notice error>{error}</Notice>}
+      {!loading && data?.results.length === 0 && (
+        <Notice>{id ? 'This event was not found.' : 'No multi-station events yet.'}</Notice>
+      )}
+      {data?.results.map((group) => (
+        <Group key={group.id} group={group} />
+      ))}
+      {!id && pagination}
+    </div>
+  )
+}

@@ -1,0 +1,8 @@
+node_modules
+dist
+playwright-report
+test-results
+*.tsbuildinfo
+
+# The .gitignore of the repository leaves out every lib/ (from Python).
+!src/lib/

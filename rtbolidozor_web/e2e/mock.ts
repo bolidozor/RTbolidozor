@@ -1,0 +1,71 @@
+import type { Page } from '@playwright/test'
+import type { MeteorEvent } from '../src/lib/api'
+import { event, group, observatory, page as pageOf, snapshot, station, stationSnapshots, stats } from '../src/test/data'
+
+const NAMES = ['OBSUPICE-R6', 'OBSUPICE-R7', 'SVAKOV-R12', 'ZEBRAK-R4', 'NACHODSKO-R5', 'VALMEZ-R1', 'uFLU-R1']
+const PLACES = [
+  ['50.5075', '16.0119'],
+  ['49.0683', '14.7150'],
+  ['49.8833', '13.8967'],
+  ['50.4167', '16.1630'],
+  ['49.4640', '17.9740'],
+  ['49.2045', '16.5970'],
+]
+const stations = NAMES.map((name) => ({ ...station(name), name: name.replace(/-R(\d+)$/, ' $1') }))
+
+const observatories = PLACES.map(([latitude, longitude], i) => ({
+  ...observatory(NAMES[i + 1].split('-')[0], [station(NAMES[i + 1], ['active', 'active', 'error', 'retired'][i % 4])]),
+  latitude,
+  longitude,
+}))
+
+const events: MeteorEvent[] = Array.from({ length: 40 }, (_, i) => ({
+  ...event(i + 1, new Date(Date.UTC(2026, 11, 14, 1, 0, (i * 397) % 3600)).toISOString(), stations[i % 7]),
+  duration: ((i * 37) % 23) / 10,
+}))
+const groups = [
+  group('11111111-1111-4111-8111-111111111111', events.slice(0, 5)),
+  group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)),
+  group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
+]
+const minute = (time: number, back: number) => new Date(time - back * 60_000).toISOString()
+
+/** A stand-in for the PNG previews: a dark recording with one echo. */
+const PREVIEW = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#0a0418"/>
+<path d="M300 40C305 180 320 220 340 230" stroke="#a03078" stroke-width="7" fill="none"/>
+<ellipse cx="420" cy="232" rx="110" ry="8" fill="#fe9f6d"/></svg>`
+
+/** Answers everything the pages ask for, so that nothing leaves the computer. */
+export async function mockBackend(page: Page) {
+  await page.route(
+    (url) => url.hostname !== 'localhost',
+    (route) => route.abort(),
+  )
+  await page.route(/tile\.openstreetmap\.org/, (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><path fill="#f2efe9" stroke="#ddd" d="M0 0h256v256H0z"/></svg>',
+    }),
+  )
+  await page.route(/\/f\.png\?|\/rmob\//, (route) =>
+    route.fulfill({ contentType: 'image/svg+xml', body: PREVIEW }),
+  )
+  await page.route(/\/api\/v1\//, (route) => {
+    const url = new URL(route.request().url())
+    const name = url.pathname.split('/')[3]
+    const answers: Record<string, () => unknown> = {
+      stats: () => ({ ...stats, station_totals: stations.map((s, i) => ({ station: s.identifier, name: s.name, count: 9000 - i * 1100 })) }),
+      observatories: () => observatories,
+      events: () => pageOf(events),
+      multiStationEvent: () => pageOf(groups, { next: 'more' }),
+      snapshots: () => {
+        const [, y, mo, d, h, mi, s] = url.pathname.match(/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/)!.map(Number)
+        const time = Date.UTC(y, mo - 1, d, h, mi, s)
+        return stations.map((at, i) =>
+          stationSnapshots(at, [-1, 0, 1, 2].map((back) => snapshot(i * 4 + back + 1, minute(time - i * 7000, back)))),
+        )
+      },
+    }
+    return route.fulfill({ json: answers[name]() })
+  })
+}

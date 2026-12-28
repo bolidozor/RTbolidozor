@@ -1,0 +1,210 @@
+.home {
+  .intro {
+    position: relative;
+    display: grid;
+  }
+  .picture {
+    position: relative;
+    height: clamp(220px, 40dvh, 340px);
+    overflow: hidden;
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+  }
+  .label {
+    position: absolute;
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-shadow: 0 0 6px var(--ground), 0 0 2px var(--ground);
+  }
+  .head {
+    left: 41%;
+    top: 24%;
+  }
+  .trail {
+    left: 55%;
+    top: 69%;
+  }
+  .text {
+    padding: 24px var(--gutter) 32px;
+    display: grid;
+    gap: 16px;
+    justify-items: start;
+
+    h1 {
+      font-size: clamp(2.1rem, 6.5vw, 3.75rem);
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+      max-width: 13ch;
+    }
+    p {
+      font-size: 1.1rem;
+      color: #ddd5e8;
+      max-width: 44ch;
+    }
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .figures {
+    padding: 28px var(--gutter);
+    background: var(--surface);
+  }
+
+  .band {
+    padding: clamp(36px, 6vw, 72px) var(--gutter) 0;
+
+    h2 {
+      font-size: clamp(1.4rem, 3.5vw, 2rem);
+      margin-bottom: 20px;
+    }
+  }
+
+  .latest {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min(78%, 420px);
+    gap: 14px;
+    overflow-x: auto;
+    margin-inline: calc(-1 * var(--gutter));
+    padding: 4px var(--gutter);
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: var(--gutter);
+
+    li {
+      scroll-snap-align: start;
+    }
+    a {
+      display: grid;
+      gap: 4px;
+      padding: 10px 10px 14px;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    img {
+      aspect-ratio: 4 / 3;
+      margin-bottom: 6px;
+    }
+    strong,
+    span {
+      padding-inline: 4px;
+    }
+  }
+
+  .steps {
+    display: grid;
+    gap: 20px;
+    counter-reset: step;
+
+    li {
+      display: grid;
+      gap: 4px;
+      padding-left: 22px;
+      border-left: 3px solid var(--violet);
+    }
+    li:nth-child(2) {
+      border-color: #c8568f;
+    }
+    li:nth-child(3) {
+      border-color: var(--coral);
+    }
+    li:nth-child(4) {
+      border-color: var(--yellow);
+    }
+  }
+
+  .pages {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(280px, 28%)), 1fr));
+    column-gap: 40px;
+
+    a {
+      display: block;
+      height: 100%;
+      padding: 16px 0;
+      border-top: 1px solid var(--line);
+      color: var(--ink);
+      text-decoration: none;
+    }
+    a:hover h3 {
+      color: var(--coral);
+    }
+  }
+
+  .fireball {
+    margin-top: clamp(40px, 6vw, 72px);
+    padding: clamp(28px, 5vw, 48px) var(--gutter);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    background: var(--coral);
+    color: #24060a;
+
+    h2 {
+      font-size: clamp(1.5rem, 4vw, 2.2rem);
+    }
+    .button {
+      background: #24060a;
+      border-color: #24060a;
+    }
+  }
+
+  @media (min-width: 800px) {
+    .picture {
+      height: clamp(420px, 64dvh, 640px);
+    }
+    .text {
+      position: absolute;
+      inset: auto auto 0 0;
+      width: 46%;
+      padding-bottom: clamp(32px, 7vh, 72px);
+    }
+    .picture::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, var(--ground) 22%, transparent 62%);
+    }
+    .label {
+      z-index: 1;
+    }
+    .picture canvas {
+      margin-left: 22%;
+      width: 78%;
+    }
+    .head {
+      left: 54%;
+      top: 24%;
+    }
+    .trail {
+      left: 66%;
+      top: 69%;
+    }
+    .figures {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .latest {
+      grid-auto-columns: minmax(0, 1fr);
+    }
+    .steps {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+
+      li {
+        align-content: start;
+        padding: 14px 0 0;
+        border-left: 0;
+        border-top: 3px solid var(--violet);
+      }
+    }
+  }
+}

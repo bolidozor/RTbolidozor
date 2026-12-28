@@ -1,0 +1,203 @@
+.events-view {
+  .controls,
+  .window-form {
+    display: grid;
+    gap: 14px;
+  }
+  .options {
+    display: flex;
+    gap: 14px;
+
+    .segmented {
+      flex: 1;
+    }
+  }
+  .shift {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+
+    .segmented {
+      flex: 1;
+    }
+    .button {
+      padding: 0;
+    }
+  }
+
+  /* ── Timeline ── */
+  .timeline {
+    padding-inline: clamp(20px, 3vw, 32px);
+  }
+  .timeline[aria-busy='true'] {
+    opacity: 0.5;
+    pointer-events: none;
+  }
+  .axis {
+    position: relative;
+    height: 24px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+
+    > span {
+      position: absolute;
+      transform: translateX(-50%);
+      white-space: nowrap;
+    }
+    .date {
+      display: none;
+    }
+  }
+  .name {
+    font-size: 0.875rem;
+    font-weight: 600;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .row {
+    margin-bottom: 8px;
+  }
+  .track {
+    position: relative;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--ground);
+  }
+  .dot {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--violet);
+    box-shadow: 0 0 0 1px var(--ground);
+
+    /* Small dots are easier to hit than they look. */
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -9px;
+    }
+    &:hover {
+      background: var(--ink);
+    }
+    &[aria-pressed='true'] {
+      z-index: 1;
+      background: var(--yellow);
+      box-shadow: 0 0 0 4px #fddc9a55;
+    }
+  }
+  .multibolid {
+    position: absolute;
+    inset-block: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--coral);
+    opacity: 0.8;
+  }
+  .key {
+    margin-top: 14px;
+    font-size: 0.875rem;
+  }
+
+  /* ── Detail ── */
+  .detail {
+    scroll-margin-block: calc(var(--header) + 12px) calc(var(--tabs) + 12px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      grid-column: 1 / -1;
+
+      .actions {
+        flex-wrap: nowrap;
+      }
+      .button {
+        padding: 0;
+      }
+    }
+    figure {
+      margin: 0;
+    }
+    figcaption {
+      margin-top: 6px;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+    .empty {
+      display: grid;
+      place-items: center;
+      min-height: 160px;
+      background: var(--ground);
+      color: var(--muted);
+    }
+  }
+  .facts {
+    display: grid;
+    align-content: start;
+    gap: 16px;
+
+    dl div {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    dt {
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    dd {
+      text-align: right;
+      overflow-wrap: anywhere;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  @media (min-width: 720px) {
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+    }
+    .window-form {
+      display: flex;
+      align-items: end;
+    }
+    .axis {
+      margin-left: 170px;
+
+      .date {
+        display: inline;
+      }
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 158px minmax(0, 1fr);
+      gap: 12px;
+      align-items: center;
+    }
+    .detail {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .facts {
+      grid-column: 1 / -1;
+    }
+  }
+  @media (min-width: 1150px) {
+    .detail {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) 320px;
+    }
+    .facts {
+      grid-column: auto;
+    }
+  }
+}

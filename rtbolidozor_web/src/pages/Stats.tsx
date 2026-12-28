@@ -1,0 +1,142 @@
+import { useMemo, useState } from 'react'
+import ReactApexChart from 'react-apexcharts'
+import { statsUrl, type Stats } from '../lib/api'
+import {
+  annualChart,
+  dailyChart,
+  durationChart,
+  frequencyChart,
+  hourlyChart,
+  stationsChart,
+  type Chart,
+  type Period,
+} from '../lib/charts'
+import { formatAge } from '../lib/time'
+import { useJson } from '../lib/useJson'
+import './Stats.css'
+import { Notice, PageHead, Segmented } from './ui'
+
+const PERIODS: Record<Period, { button: string; span: string; title: string }> = {
+  '5year': { button: '5 years', span: '5 years', title: 'Detections per week, last 5 years' },
+  year: { button: 'Year', span: '1 year', title: 'Detections per day, last 365 days' },
+  month: { button: 'Month', span: '30 days', title: 'Detections per day, last 30 days' },
+}
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  )
+}
+
+interface ChartCardProps {
+  title: string
+  note?: string
+  chart: Chart
+  type?: 'bar' | 'line'
+  height: number
+  full?: boolean
+}
+
+function ChartCard({ title, note, chart, type = 'bar', height, full }: ChartCardProps) {
+  return (
+    <section className={`card ${full ? 'full' : ''}`}>
+      <h2>{title}</h2>
+      {note && <p className="muted">{note}</p>}
+      <ReactApexChart type={type} height={height} options={chart.options} series={chart.series} />
+    </section>
+  )
+}
+
+function StatsContent({ stats }: { stats: Stats }) {
+  const [period, setPeriod] = useState<Period>('year')
+  const [station, setStation] = useState('all')
+  const [normalized, setNormalized] = useState(false)
+
+  const { summary, annual_profile: profile } = stats
+  const charts = useMemo(() => {
+    const selection = { period, station, normalized }
+    return {
+      daily: dailyChart(stats, selection),
+      hourly: hourlyChart(stats, selection),
+      annual: annualChart(stats, selection),
+      stations: stationsChart(stats),
+      duration: durationChart(stats),
+      frequency: frequencyChart(stats),
+    }
+  }, [stats, period, station, normalized])
+
+  return (
+    <>
+      <dl className="figures">
+        <Figure label="detections" value={summary.total_events.toLocaleString('en')} />
+        <Figure label="multi-station events" value={summary.total_multibolid.toLocaleString('en')} />
+        <Figure label={`active stations, ${PERIODS[period].span}`} value={String(summary[`active_stations_${period}`])} />
+        <Figure label="average duration" value={summary.avg_duration ? `${summary.avg_duration.toFixed(2)} s` : '—'} />
+        <Figure label="first detection" value={summary.date_from?.slice(0, 10) ?? '—'} />
+      </dl>
+
+      <div className="controls">
+        <Segmented
+          label="Period"
+          options={(Object.keys(PERIODS) as Period[]).map((key) => [key, PERIODS[key].button])}
+          value={period}
+          onChange={setPeriod}
+        />
+        <Segmented
+          label="Profiles"
+          options={[
+            [false, 'Counts'],
+            [true, 'Normalized'],
+          ]}
+          value={normalized}
+          onChange={setNormalized}
+        />
+        <label className="field">
+          Station
+          <select value={station} onChange={(e) => setStation(e.target.value)}>
+            <option value="all">All stations</option>
+            {stats.station_totals.map((s) => (
+              <option key={s.station}>{s.station}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="charts">
+        <ChartCard title={PERIODS[period].title} chart={charts.daily} height={240} full />
+        <ChartCard
+          title="Activity by hour of the day (UTC)"
+          note={`${period === 'month' ? 'Last month' : 'Last year'}${normalized ? ', relative to the busiest hour' : ''}`}
+          chart={charts.hourly}
+          height={240}
+        />
+        <ChartCard title="Busiest stations" note="All detections since the start" chart={charts.stations} height={240} />
+        <ChartCard
+          title="Activity through the year"
+          note={`All stations${profile.n_years ? `, average of ${profile.n_years} years` : ''}`}
+          chart={charts.annual}
+          type="line"
+          height={260}
+          full
+        />
+        <ChartCard title="Duration" note="All detections, logarithmic scale" chart={charts.duration} height={240} />
+        <ChartCard title="Peak frequency" note="All detections" chart={charts.frequency} height={240} />
+      </div>
+    </>
+  )
+}
+
+export default function StatsPage() {
+  const { data: stats, loading, error } = useJson<Stats>(statsUrl)
+  return (
+    <div className="page stats-view">
+      <PageHead title="Statistics">{stats && `Updated ${formatAge(stats.generated_at)}`}</PageHead>
+      {loading && <Notice>Loading statistics…</Notice>}
+      {error && <Notice error>{error}</Notice>}
+      {stats && <StatsContent stats={stats} />}
+    </div>
+  )
+}

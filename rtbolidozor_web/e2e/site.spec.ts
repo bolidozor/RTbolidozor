@@ -1,0 +1,122 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type WebSocketRoute } from '@playwright/test'
+import { mockBackend } from './mock'
+
+const WINDOW = 'from=2026-12-14T01:00&to=2026-12-14T02:00'
+const PAGES: [path: string, ready: string][] = [
+  ['/', 'text=Latest meteors heard'],
+  ['/map', '.marker'],
+  [`/events?${WINDOW}&selected=1`, 'img[alt="Snapshot"]'],
+  ['/multibolid', 'article .recording'],
+  ['/snapView?time=2026-12-14T01:30:00', '.frame img'],
+  ['/stations', '.receivers'],
+  ['/stats', '.apexcharts-series'],
+  ['/about', '.prose'],
+  ['/contact', '.prose'],
+]
+
+let sockets: WebSocketRoute[]
+let crashes: string[]
+
+test.beforeEach(async ({ page }) => {
+  sockets = []
+  crashes = []
+  page.on('pageerror', (error) => crashes.push(error.message))
+  await mockBackend(page)
+  await page.routeWebSocket('**/ws/', (socket) => void sockets.push(socket))
+})
+
+test.afterEach(() => expect(crashes).toEqual([]))
+
+for (const [path, ready] of PAGES) {
+  test(`${path} fits the screen, is accessible and has no errors`, async ({ page }) => {
+    const errors: string[] = []
+    page.on('console', (message) => message.type() === 'error' && errors.push(message.text()))
+
+    await page.goto(path)
+    await expect(page.locator(ready).first()).toBeAttached()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+
+    const overflow = await page.evaluate(() => {
+      const { scrollWidth, clientWidth } = document.documentElement
+      return Math.max(scrollWidth, document.body.scrollWidth) - clientWidth
+    })
+    expect(overflow).toBeLessThanOrEqual(0)
+
+    // The insides of the map and of the charts belong to their libraries.
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa'])
+      .exclude('.leaflet-container')
+      .exclude('.apexcharts-canvas')
+      .analyze()
+    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(', ')}`)).toEqual([])
+    expect(errors).toEqual([])
+
+    if (process.env.SCREENSHOTS) {
+      const name = path.replace(/\?.*/, '').slice(1) || 'home'
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: `${process.env.SCREENSHOTS}/${name}-${test.info().project.name}.png`, fullPage: path !== '/map' })
+    }
+  })
+}
+
+test('every page is reachable from the menu', async ({ page, isMobile }) => {
+  await page.goto('/')
+  const small = page.viewportSize()!.width < 1000
+  const menu = page.getByRole('navigation', { name: small ? 'Mobile' : 'Main' })
+  const open = async (name: string) => {
+    const link = menu.getByRole('link', { name, exact: true })
+    if (small && !(await link.isVisible())) await menu.getByRole('button', { name: 'More' }).click()
+    await (isMobile ? link.tap() : link.click())
+  }
+  await open('Events')
+  await expect(page.getByRole('heading', { level: 1, name: 'Event browser' })).toBeVisible()
+  await open('Stations')
+  await expect(page.getByRole('heading', { level: 1, name: 'Stations' })).toBeVisible()
+  await open('Map')
+  await expect(page.locator('.leaflet-container')).toBeVisible()
+})
+
+test('a detection lights up on the map', async ({ page }) => {
+  await page.goto('/map')
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(page.locator('.marker.inactive')).toHaveCount(6)
+  sockets.at(-1)!.send(JSON.stringify({ message: { type: 'event', station: 'SVAKOV-R12', observatory: 'SVAKOV' } }))
+  await expect(page.locator('.marker.event')).toHaveCount(1)
+  await expect(page.getByLabel('Live detections')).toContainText('SVAKOV-R12')
+  await expect(page.locator('.marker.active')).toHaveCount(1)
+})
+
+test('picks an event in the timeline, steps to the next one and survives a reload', async ({ page }) => {
+  await page.goto(`/events?${WINDOW}`)
+  await page.locator('.dot').nth(5).click()
+  const detail = page.getByRole('article')
+  await expect(detail).toHaveCount(1)
+  const first = page.url()
+  await detail.getByRole('button', { name: /^(Next|Previous) event$/ }).and(page.locator(':enabled')).first().click()
+  expect(page.url()).not.toBe(first)
+  await expect(detail).toHaveCount(1)
+  await page.reload()
+  await expect(detail).toHaveCount(1)
+})
+
+test('opens recordings in JS9 and closes them with the detail', async ({ page }) => {
+  // The real JS9 comes with the image, see check-image.sh. This one only takes notes.
+  await page.route('**/js9/**', (route) =>
+    route.fulfill({
+      contentType: route.request().url().endsWith('.css') ? 'text/css' : 'text/javascript',
+      body: route.request().url().endsWith('js9.min.js')
+        ? `window.calls = [];
+           const note = (name) => (...args) => { window.calls.push(name); args[1]?.onload?.() };
+           window.JS9 = { AddDivs: note('AddDivs'), Load: note('Load'), SetColormap: note('SetColormap'), CloseImage: note('CloseImage') };
+           setTimeout(() => { window.JS9.readied = true }, 300)`
+        : '',
+    }),
+  )
+  const calls = () => page.evaluate(() => (window as unknown as { calls: string[] }).calls)
+  await page.goto(`/events?${WINDOW}&selected=1`)
+  await page.getByRole('button', { name: 'JS9' }).click()
+  await expect.poll(calls).toEqual(['AddDivs', 'Load', 'SetColormap', 'AddDivs', 'Load', 'SetColormap'])
+  await page.getByRole('button', { name: 'Close detail' }).click()
+  await expect.poll(async () => (await calls()).slice(6)).toEqual(['CloseImage', 'CloseImage'])
+})

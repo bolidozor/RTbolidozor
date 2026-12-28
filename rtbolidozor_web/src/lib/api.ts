@@ -1,0 +1,133 @@
+export interface Station {
+  identifier: string
+  name: string
+  location: string
+  observatory: string
+  status: string
+}
+
+export interface Observatory {
+  identifier: string
+  name: string
+  location: string
+  // Django serializes decimals as strings.
+  latitude: string | number
+  longitude: string | number
+  stations: Station[]
+}
+
+export interface DataFile {
+  id: string
+  name: string
+  link: string
+}
+
+export interface MeteorEvent {
+  id: number
+  obs_start_time: string
+  corrected_start_time: string | null
+  peak_frequency: number | null
+  magnitude: number | null
+  duration: number | null
+  station: Station
+  met_file: DataFile | null
+  raw_file: DataFile | null
+}
+
+export interface MultiStationEvent {
+  id: string
+  timestamp: string
+  events: MeteorEvent[]
+}
+
+export interface Snapshot {
+  id: number
+  snap_file: DataFile | null
+  station: string
+  timestamp: string
+  duration: number | null
+}
+
+export interface StationSnapshots {
+  station_info: Station
+  snapshots: Snapshot[]
+}
+
+export interface Page<T> {
+  count: number
+  next: string | null
+  previous: string | null
+  results: T[]
+}
+
+interface CountsByStation {
+  total: number[]
+  by_station: Record<string, number[]>
+}
+
+interface Histogram {
+  labels: string[]
+  counts: number[]
+}
+
+export interface Stats {
+  generated_at: string
+  summary: {
+    total_events: number
+    total_multibolid: number
+    active_stations_5year: number
+    active_stations_year: number
+    active_stations_month: number
+    avg_duration: number | null
+    date_from: string | null
+    date_to: string | null
+  }
+  daily: CountsByStation & { dates: string[] }
+  weekly_5y: CountsByStation & { weeks: string[] }
+  annual_profile: {
+    monthly_norm: number[]
+    weekly_norm: number[]
+    monthly_abs: number[]
+    weekly_abs: number[]
+    n_years: number
+  }
+  hourly_year: CountsByStation
+  hourly_month: CountsByStation
+  duration_hist: Histogram
+  frequency_hist: Histogram
+  station_totals: { station: string; name: string; count: number }[]
+}
+
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { signal, headers: { Accept: 'application/json' } })
+  if (!response.ok) throw new Error(`The server answered ${response.status} for ${url}`)
+  return response.json() as Promise<T>
+}
+
+export const observatoriesUrl = '/api/v1/observatories/'
+export const statsUrl = '/api/v1/stats/'
+
+export function eventsUrl(from: Date, to: Date): string {
+  const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), page_size: '1000' })
+  return `/api/v1/events/?${params}`
+}
+
+export function multiStationEventsUrl(from: Date, to: Date): string {
+  const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), page_size: '500' })
+  return `/api/v1/multiStationEvent/?${params}`
+}
+
+/** The snapshot endpoint takes the time as YYYYMMDDTHHMMSS. */
+export function snapshotsUrl(time: Date): string {
+  return `/api/v1/snapshots/${time.toISOString().slice(0, 19).replace(/[:-]/g, '')}/`
+}
+
+/** PNG preview of a FITS file, rendered on the server by htfits. */
+export function previewUrl(file: DataFile): string {
+  return `/f.png?${file.link}`
+}
+
+/** The FITS file itself, passed through the backend so that JS9 may load it. */
+export function fitsUrl(file: DataFile): string {
+  return `/api/v1/fits/?url=${encodeURIComponent(file.link)}`
+}
