@@ -34,12 +34,9 @@ StationFile = namedtuple('StationFile', 'time path is_snapshot')
 
 
 def parse_file_time(name):
-    """Cas pozorovani z nazvu souboru, nebo None. Hodinova meta.csv jsou bez milisekund."""
-    digits = name.split('_')[0]
-    if len(digits) not in (14, 17):
-        return None
+    """Cas pozorovani z nazvu souboru, nebo None."""
     try:
-        return datetime.strptime(digits.ljust(17, '0'), '%Y%m%d%H%M%S%f').replace(tzinfo=timezone.utc)
+        return datetime.strptime(name[:17], '%Y%m%d%H%M%S%f').replace(tzinfo=timezone.utc)
     except ValueError:
         return None
 
@@ -72,7 +69,8 @@ def _station_files(station_dir, day):
         # Chybejici den je v poradku, ale chyba uloziste se nesmi vydavat za chybejici data
         for path, _, names in os.walk(day_dir, onerror=_raise_unless_missing):
             for name in names:
-                file_time = parse_file_time(name)
+                # Hodinova meta.csv maji v nazvu cas bez milisekund
+                file_time = parse_file_time(name) or parse_file_time(name[:14] + '000')
                 if file_time:
                     is_snapshot = name.endswith('.fits') and ('snap' in kind or 'snap' in name)
                     yield StationFile(file_time, os.path.join(path, name), is_snapshot)
