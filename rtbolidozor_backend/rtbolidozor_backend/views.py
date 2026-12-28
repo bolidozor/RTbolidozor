@@ -171,7 +171,8 @@ class MultiStationEventViewSet(APIView):
                 MultiStationEventWithDopplerSerializer if with_doppler else MultiStationEventSerializer)
         if kind is not MultiStationEventSerializer:
             prefetch_related_objects(result_page, *rating.PREFETCH)
-        serializer = kind(result_page, many=True)
+        # Tabulka na webu krivky nekresli a jejich vypocet je z odpovedi nejdrazsi
+        serializer = kind(result_page, many=True, context={'curves': request.query_params.get('curves') != '0'})
         return paginator.get_paginated_response(serializer.data)
 
     @staticmethod

@@ -252,6 +252,9 @@ class MatchTest(TestCase):
         with self.assertNumQueries(7):
             groups = self.client.get('/api/v1/multiStationEvent/?gmn=1').json()['results']
         self.assertEqual([g['gmn'][0]['grade'] for g in groups], ['candidate', 'probable'])
+        self.assertTrue(groups[1]['gmn'][0]['recordings'][0]['curve'])
+        groups = self.client.get('/api/v1/multiStationEvent/?gmn=1&curves=0').json()['results']
+        self.assertEqual(groups[1]['gmn'][0]['recordings'][0]['curve'], [])
         lines = self.client.get('/api/v1/gmnMatch.csv').content.decode().splitlines()
         self.assertEqual(len(lines), 2 + 2 + 3)
         self.assertIn('CC BY 4.0', lines[0])

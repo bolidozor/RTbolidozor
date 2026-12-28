@@ -1,0 +1,71 @@
+.multibolid-view .event-table {
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+
+  table {
+    max-width: none;
+  }
+  th,
+  td {
+    padding: 5px 14px 5px 0;
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+  /* The time stays visible while the rest scrolls sideways. */
+  th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding-left: 14px;
+    background: var(--surface);
+  }
+  tbody tr:hover > * {
+    background: var(--raised);
+  }
+  tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  .recorded button {
+    min-height: 28px;
+    margin-right: 6px;
+    padding: 1px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: none;
+  }
+  .recorded button:hover,
+  .recorded button[aria-expanded='true'] {
+    border-color: var(--violet);
+  }
+}
+
+@media (pointer: coarse) {
+  .multibolid-view .event-table {
+    .recorded button {
+      min-height: 44px;
+    }
+    tbody a {
+      display: inline-block;
+      line-height: 44px;
+    }
+  }
+}
+
+.picture-popup {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 12px 40px #000c;
+
+  img {
+    flex: 0 1 auto;
+    min-height: 120px;
+  }
+}

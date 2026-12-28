@@ -21,6 +21,15 @@ export function stationColors(stations: string[]): Record<string, string> {
   return Object.fromEntries(unique.map((station, i) => [station, COLORS[i] ?? OTHER_COLOR]))
 }
 
+/** How well a meteor was observed. Null means unknown: no match with cameras, or no report yet. */
+export function groupCounts({ events, gmn, doppler_stations }: MultiStationEvent) {
+  return {
+    stations: new Set(events.map((event) => event.station.identifier)).size,
+    cameras: gmn?.length ? Math.max(...gmn.map((match) => match.trajectory.cameras)) : null,
+    measured: doppler_stations ?? null,
+  }
+}
+
 /** The page of one multi-station event. */
 export function multibolidLink(id: string): string {
   return `/multibolid/${encodeURIComponent(id)}`

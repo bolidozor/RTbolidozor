@@ -29,6 +29,10 @@ const TIME_SOURCES = {
   none: 'Not corrected',
 }
 
+export function hasGpsTime({ time_source: source }: MeteorEvent): boolean {
+  return source === 'gps' || source === 'gps_interp'
+}
+
 /** Where the time of an event comes from. */
 export function timeSource({ time_source }: MeteorEvent): string {
   return TIME_SOURCES[time_source ?? 'none']

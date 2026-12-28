@@ -107,6 +107,8 @@ class GmnRecordingSerializer(serializers.ModelSerializer):
                   'head_measured', 'speed_ratio', 'time_shift', 'curve']
 
     def get_curve(self, recording):
+        if not self.context.get('curves', True):
+            return []
         observatory = recording.event.station.observatory
         return gmn.curve(recording.match, recording, gmn.position(observatory))
 

@@ -153,6 +153,54 @@ describe('multi-station events', () => {
     expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=2&doppler=1')
   })
 
+  it('shows the same events as a table and remembers it', async () => {
+    const matched = { ...groups[0], gmn: [gmnMatch(groups[0].events)], doppler_stations: 1, rating: rating({ stars: 3.8 }) }
+    const requests = mockApi({ '/api/v1/multiStationEvent/': page([matched, { ...groups[0], id: 'plain' }], { next: 'more' }) })
+    const { address, unmount } = renderApp('/multibolid?page=7&gmn=1')
+    await screen.findAllByRole('article')
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }))
+    // The 61st event is on the second page of fifty
+    expect(address()).toBe('/multibolid?page=2&gmn=1&view=table')
+    expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=2&gmn=1&doppler=1&page_size=50&curves=0')
+    const table = within(await screen.findByRole('table'))
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(document.querySelector('main img')).toBeNull()
+    const [, first, second] = table.getAllByRole('row')
+    expect(within(first).getByRole('link')).toHaveAttribute('href', '/multibolid/abc')
+    const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map((cell) => cell.textContent)
+    expect(cells(first).slice(0, 3)).toEqual(['3.8', '2', '1'])
+    expect(cells(first)[6]).toBe('5')
+    expect(cells(second).slice(5, 11)).toEqual(['—', '—', '—', '—', '—', '—'])
+
+    unmount()
+    renderApp('/multibolid')
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Pictures' }))
+    expect(await screen.findAllByRole('article')).toHaveLength(2)
+    localStorage.clear()
+  })
+
+  it('shows the picture of a recording on hover, or after a tap', async () => {
+    mockApi({ '/api/v1/multiStationEvent/': page(groups) })
+    renderApp('/multibolid?view=table')
+    const button = await screen.findByRole('button', { name: /^BBB-R1/ })
+    const picture = () => screen.queryByRole('img', { name: /^Detection by/ })
+    await userEvent.hover(button)
+    await waitFor(() => expect(picture()).toBeInTheDocument())
+    await userEvent.unhover(button)
+    expect(picture()).not.toBeInTheDocument()
+
+    await userEvent.pointer({ keys: '[TouchA]', target: button })
+    expect(picture()).toBeInTheDocument()
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.keyboard('{Escape}')
+    expect(picture()).not.toBeInTheDocument()
+    await userEvent.click(button)
+    expect(picture()).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('heading', { level: 1 }))
+    expect(picture()).not.toBeInTheDocument()
+  })
+
   it('counts stations, cameras and measured stations, and tells unknown from zero', async () => {
     const twice = group('more', [...groups[0].events, event(3, '2026-12-27T10:15:02Z')])
     mockApi({

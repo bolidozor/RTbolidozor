@@ -7,6 +7,7 @@ import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
+import MultibolidTable from './MultibolidTable'
 import Stars from './Stars'
 import './Multibolid.css'
 import { GroupStatus, Icon, Notice, PageHead, Segmented } from './ui'
@@ -116,16 +117,55 @@ export default function Multibolid() {
   return id ? <Navigate to={multibolidLink(id)} replace /> : <List />
 }
 
+type View = 'cards' | 'table'
+const PAGE_SIZE: Record<View, number> = { cards: 10, table: 50 }
+const REMEMBERED = 'multibolid-view'
+
+/** The view from the address, otherwise the one used last. */
+function chosenView(address: string | null): View {
+  let view = address
+  try {
+    view ??= localStorage.getItem(REMEMBERED)
+  } catch {
+    // Storage can be blocked
+  }
+  return view === 'table' ? 'table' : 'cards'
+}
+
 function List() {
   const [params, setParams] = useSearchParams()
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1)
   const withCameras = params.get('gmn') === '1'
-  const filter: Record<string, string> = withCameras ? { gmn: '1' } : {}
-  const query = new URLSearchParams({ page: String(page), ...filter, doppler: '1' })
+  const view = chosenView(params.get('view'))
+  const query = new URLSearchParams({ page: String(page), ...(withCameras && { gmn: '1' }), doppler: '1' })
+  if (view === 'table') {
+    query.set('page_size', String(PAGE_SIZE.table))
+    // The table does not draw the expected shifts
+    query.set('curves', '0')
+  }
   const { data, loading, error } = useJson<Page<MultiStationEvent>>(`/api/v1/multiStationEvent/?${query}`)
 
+  /** Changes the given parameters and keeps the others; null removes one. */
+  const change = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) next.delete(key)
+      else next.set(key, value)
+    }
+    setParams(next)
+  }
+  const show = (next: View) => {
+    try {
+      localStorage.setItem(REMEMBERED, next)
+    } catch {
+      // It still works, only without remembering
+    }
+    // Pages have different lengths, so go to the one with the event that is now first
+    const first = (page - 1) * PAGE_SIZE[view]
+    change({ view: next, page: String(Math.floor(first / PAGE_SIZE[next]) + 1) })
+  }
   const goTo = (target: number) => {
-    setParams({ page: String(target), ...filter })
+    change({ page: String(target) })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   const pagination = (
@@ -133,7 +173,10 @@ function List() {
       <button type="button" className="button" disabled={loading || page <= 1} onClick={() => goTo(page - 1)}>
         <Icon name="left" /> Newer
       </button>
-      <span className="muted">Page {page}</span>
+      <span className="muted">
+        Page {page}
+        {data && ` of ${Math.max(1, Math.ceil(data.count / PAGE_SIZE[view]))}`}
+      </span>
       <button type="button" className="button" disabled={loading || !data?.next} onClick={() => goTo(page + 1)}>
         Older <Icon name="right" />
       </button>
@@ -151,7 +194,16 @@ function List() {
             [true, 'Seen by cameras'],
           ]}
           value={withCameras}
-          onChange={(only) => setParams(only ? { gmn: '1' } : {})}
+          onChange={(only) => change({ gmn: only ? '1' : null, page: null })}
+        />
+        <Segmented
+          label="View"
+          options={[
+            ['cards', 'Pictures'],
+            ['table', 'Table'],
+          ]}
+          value={view}
+          onChange={show}
         />
         {withCameras && (
           <a href="/api/v1/gmnMatch.csv" className="button" download>
@@ -164,9 +216,9 @@ function List() {
       {!loading && data?.results.length === 0 && (
         <Notice>{withCameras ? 'No events seen by cameras yet.' : 'No multi-station events yet.'}</Notice>
       )}
-      {data?.results.map((group) => (
-        <Group key={group.id} group={group} />
-      ))}
+      {view === 'table'
+        ? !!data?.results.length && <MultibolidTable groups={data.results} />
+        : data?.results.map((group) => <Group key={group.id} group={group} />)}
       {pagination}
     </div>
   )

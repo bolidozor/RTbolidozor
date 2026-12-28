@@ -8,6 +8,7 @@ const PAGES: [path: string, ready: string][] = [
   ['/map', '.marker'],
   [`/events?${WINDOW}&selected=1`, 'img[alt="Snapshot"]'],
   ['/multibolid', 'article .recording'],
+  ['/multibolid?view=table', '.event-table td'],
   ['/multibolid/11111111-1111-4111-8111-111111111111', '.meteor-map .leaflet-interactive'],
   ['/snapView?time=2026-12-14T01:30:00', '.frame img'],
   ['/stations', '.receivers'],
@@ -55,7 +56,7 @@ for (const [path, ready] of PAGES) {
     expect(errors).toEqual([])
 
     if (process.env.SCREENSHOTS) {
-      const name = path.replace(/\?.*/, '').slice(1).replace('/', '-') || 'home'
+      const name = path.replace('?view=', '-').replace(/\?.*/, '').slice(1).replace('/', '-') || 'home'
       await page.waitForTimeout(400)
       await page.screenshot({ path: `${process.env.SCREENSHOTS}/${name}-${test.info().project.name}.png`, fullPage: path !== '/map' })
     }
@@ -87,6 +88,24 @@ test('the labels of the timeline stay inside its card', async ({ page }) => {
     expect(box.x).toBeGreaterThanOrEqual(card.x)
     expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width)
   }
+})
+
+test('a recording in the table opens its picture inside the window', async ({ page, hasTouch }) => {
+  await page.goto('/multibolid?view=table')
+  await expect(page.locator('.event-table img, .picture-popup')).toHaveCount(0)
+  const button = page.locator('.recorded button').first()
+  await button.scrollIntoViewIfNeeded()
+  if (hasTouch) await button.tap()
+  else await button.hover()
+  const popup = page.locator('.picture-popup')
+  await expect(popup.getByRole('img')).toBeVisible()
+  const box = (await popup.boundingBox())!
+  const size = page.viewportSize()!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(size.width)
+  expect(box.y + box.height).toBeLessThanOrEqual(size.height)
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/popup-${test.info().project.name}.png` })
 })
 
 test('dragging in a picture of the report zooms all of them', async ({ page }) => {
