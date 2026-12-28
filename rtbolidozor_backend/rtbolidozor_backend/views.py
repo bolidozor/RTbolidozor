@@ -4,8 +4,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 
-from .models import Observatory, Station, Snapshot, MultiStationEvent, Event
-from .serializers import ObservatorySerializer, StationSerializer, SnapshotSerializer, MultiStationEventSerializer, EventSerializer
+from .models import Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
+from .serializers import ObservatorySerializer, StationSerializer, SnapshotSerializer, MultiStationEventSerializer, EventSerializer, TimeStatisticsSerializer
 from rest_framework import generics
 from django.db.models import F, ExpressionWrapper, DurationField
 
@@ -74,8 +74,9 @@ class SnapshotListAtTime(APIView):
         
         snapshots = Snapshot.objects.filter(
             #station_id=station_id,
-            timestamp__gte=timestamp - timedelta(seconds=60*2),
-            timestamp__lte=timestamp + timedelta(seconds=60)
+            # Web ukazuje 1,5 minuty na obe strany; timestamp je zacatek minutoveho snimku
+            timestamp__gte=timestamp - timedelta(seconds=150),
+            timestamp__lte=timestamp + timedelta(seconds=90)
             #timestamp__lte=ExpressionWrapper(
             #    F('timestamp') + 60 * timedelta(seconds=1), 
             #    output_field=DurationField()
@@ -166,6 +167,34 @@ class EventListView(generics.ListAPIView):
         if station:
             qs = qs.filter(station__identifier=station)
         return qs
+
+
+class TimeStatisticsList(APIView):
+    """
+    Hourly offsets of the sample time and of the system time from the GPS marks (clock minus GPS, in seconds).
+
+    With `station`, all hours between `from` and `to` (the last 7 days by default).
+    Without it, the latest hour of every station.
+    """
+    def get(self, request):
+        station = request.query_params.get('station')
+        if not station:
+            latest = TimeStatistics.objects.order_by('station', '-hour').distinct('station')
+            return Response(TimeStatisticsSerializer(latest, many=True).data)
+        try:
+            time_to = self.parse(request.query_params.get('to')) or timezone.now()
+            time_from = self.parse(request.query_params.get('from')) or time_to - timedelta(days=7)
+        except ValueError:
+            return Response({"error": "Invalid time format"}, status=400)
+        rows = TimeStatistics.objects.filter(station=station, hour__range=(time_from, time_to)).order_by('hour')
+        return Response(TimeStatisticsSerializer(rows, many=True).data)
+
+    @staticmethod
+    def parse(value):
+        if not value:
+            return None
+        parsed = timezone.datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 class StatsView(APIView):

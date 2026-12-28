@@ -14,7 +14,9 @@ import pandas as pd
 import redis as redis_lib
 from django.db.models import Q
 from .models import Snapshot, File, Event, Station, MultiStationEvent
+from .snapshot_times import snapshot_time
 from .station_status import mark_active, update_all_stations
+from .time_calibration import calibrate_hour, check_day, estimate_new_events
 from astropy.io import fits
 
 _redis = redis_lib.Redis(host='redis', port=6379, db=0)
@@ -124,13 +126,10 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                 try:
                                     osnap = ofile.snapshots
                                 except Exception as e:
-                                    osnap = Snapshot(snap_file=ofile, station_id=ostat.identifier, timestamp=datetime_obj, duration=60000)
+                                    osnap = Snapshot(snap_file=ofile, station_id=ostat.identifier, timestamp=datetime_obj)
                                     ofile.snapshots = osnap
                                 
-                                fits_header = fits.getheader(file, 1)
-                                d = fits_header['DATE']
-                                osnap.timestamp = datetime.strptime(d, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)                            
-                                
+                                osnap.timestamp, osnap.duration = snapshot_time(fits.getheader(file, 1), ostat.write_delay)
                                 osnap.save()
                                 # Cas z nazvu souboru, stejne jako v station_status; DATE v hlavicce muze byt chybny
                                 if newest_snapshot is None or datetime_obj > newest_snapshot:
@@ -217,6 +216,13 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
 
                 mark_active(ostat.identifier, newest_snapshot)
 
+            try:
+                estimate_new_events(ostat, [station_dir])
+            except TimeoutError:
+                raise
+            except Exception as e:
+                print("Error quick time estimate: ", e)
+
     print("Task1 done: ", datetime.now() - start)
 
     backfill_from = datetime.now(timezone.utc) - timedelta(hours=12)
@@ -232,6 +238,27 @@ def updateStationStatus():
             return "skipped: already running"
         with task_timeout(300, 'updateStationStatus'):
             return update_all_stations()
+
+
+def calibrate_time():
+    """Kazdou hodinu: kalibrace casu predchozi hodiny podle GPS znacek."""
+    with task_lock('calibrate_time', timeout=2400) as acquired:
+        if not acquired:
+            print("calibrate_time: jiz bezi, preskakuji")
+            return "skipped: already running"
+        with task_timeout(2100, 'calibrate_time'):
+            return calibrate_hour()
+
+
+def check_time_calibration(day=None):
+    """Kazdou noc: vypocet celeho vcerejsiho dne znovu a oprava rozdilu."""
+    for _ in range(8):
+        with task_lock('calibrate_time', timeout=3600) as acquired:
+            if acquired:
+                with task_timeout(3000, 'check_time_calibration'):
+                    return check_day(day)
+        time.sleep(60)      # hodinova kalibrace pracuje se stejnymi zaznamy
+    return "skipped: calibrate_time is running"
 
 
 class MeteorClusterer:

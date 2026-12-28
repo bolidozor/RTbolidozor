@@ -109,6 +109,10 @@ describe('snapshots', () => {
     expect(columnShift(stack, time('2026-12-27T10:00:30'))).toBe(0)
   })
 
+  it('does not lose a time in the short gap before the next snapshot', () => {
+    expect(columnShift(stack, time('2026-12-27T10:02:01'))).toBe(0.5)
+  })
+
   it('leaves the stack in place when no snapshot covers the time', () => {
     expect(columnShift(stack, time('2026-12-27T12:00'))).toBe(0)
     expect(columnShift([], time('2026-12-27T12:00'))).toBe(0)
