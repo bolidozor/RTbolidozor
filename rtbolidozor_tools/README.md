@@ -79,13 +79,22 @@ Noční kontrola ukládá odhad počtu náhodných shod do `CachedStats` pod kl�
 
 ### Oprava začátků starých snímků
 
-Snímky zaindexované dříve mají jako začátek uložený čas zápisu souboru. Jednorázová oprava čte hlavičky
-od nejnovějších snímků, jde přerušit a pustit znovu:
+Snímky zaindexované dříve mají jako začátek uložený čas zápisu souboru. Jednorázový příkaz je opraví
+podle hlaviček, od naposledy zaindexovaných. Pouští se ručně po nasazení, nejlépe v tmuxu:
 
 ```bash
-docker exec bolidozor-worker python3 manage.py shell -c \
-  "from rtbolidozor_backend.snapshot_times import fix_old_snapshots; print(fix_old_snapshots(pause=0.5))"
+docker exec -it bolidozor-worker python3 manage.py fix_snapshot_times
 ```
+
+Vypisuje postup a jde kdykoli přerušit (Ctrl+C), další spuštění pokračuje tam, kde skončil. Když běží
+indexace nebo kalibrace času, počká. Zátěž jde snížit delší pauzou mezi dávkami, např. `--pause 1`.
+
+Dokud snímek není opravený, API ukazuje začátek odhadnutý z obvyklé délky, takže stanice jsou proti sobě
+správně. Platí to dál i pro snímky, jejichž soubor chybí.
+
+Po dokončení jde smazat příkaz (`management/commands/fix_snapshot_times.py`), `fix_old_snapshots`
+v `snapshot_times.py` a záznam `snapshot_time_fix` v `CachedStats`. Odhad (`shown_time` a podmínku
+s `OLD_DURATION` ve `snapshots_between`) jde smazat, jen když nezbyly snímky bez použitelného souboru.
 
 ### Stav django-Q
 

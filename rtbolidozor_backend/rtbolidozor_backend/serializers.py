@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from .models import Observatory, Station, BolidozorUser, Snapshot, File, MultiStationEvent, Event, TimeStatistics
+from .snapshot_times import shown_time
 
 
 
@@ -44,6 +45,12 @@ class SnapshotSerializer(serializers.ModelSerializer):
     class Meta:
         model = Snapshot
         fields = ['id', 'snap_file', 'station', 'timestamp', 'duration']
+
+    def to_representation(self, snapshot):
+        data = super().to_representation(snapshot)
+        start, data['duration'] = shown_time(snapshot)
+        data['timestamp'] = self.fields['timestamp'].to_representation(start) if start else None
+        return data
 
 
 class EventSerializer(serializers.ModelSerializer):

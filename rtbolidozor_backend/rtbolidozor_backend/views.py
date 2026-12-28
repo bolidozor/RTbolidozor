@@ -6,6 +6,7 @@ from rest_framework.pagination import PageNumberPagination
 
 from .models import Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
 from .serializers import ObservatorySerializer, StationSerializer, SnapshotSerializer, MultiStationEventSerializer, EventSerializer, TimeStatisticsSerializer
+from .snapshot_times import snapshots_between
 from rest_framework import generics
 from django.db.models import F, ExpressionWrapper, DurationField
 
@@ -72,17 +73,8 @@ class SnapshotListAtTime(APIView):
         except ValueError:
             return Response({"error": "Invalid timestamp format"}, status=400)
         
-        snapshots = Snapshot.objects.filter(
-            #station_id=station_id,
-            # Web ukazuje 1,5 minuty na obe strany; timestamp je zacatek minutoveho snimku
-            timestamp__gte=timestamp - timedelta(seconds=150),
-            timestamp__lte=timestamp + timedelta(seconds=90)
-            #timestamp__lte=ExpressionWrapper(
-            #    F('timestamp') + 60 * timedelta(seconds=1), 
-            #    output_field=DurationField()
-            #)
-            
-        ).order_by('-timestamp', 'station')
+        # Web ukazuje 1,5 minuty na obe strany; snimek trva minutu
+        snapshots = snapshots_between(timestamp - timedelta(seconds=150), timestamp + timedelta(seconds=90))
         station_snapshots = {}
         for snap in snapshots:
             station_id = snap.station.identifier
