@@ -79,6 +79,40 @@ class HeadEchoTest(SimpleTestCase):
         t = np.arange(int(3 * RATE)) / RATE
         self.assertIsNone(head_echo.find_head(echo(RATE, 3, 1.5, 8800, level=0) + (t > 1.5) * 3)[0])
 
+    def test_slow_head_close_to_the_carrier(self):
+        signal = self.short_head(3000, 450, 120)
+        self.assertIsNone(head_echo.search_near(np.conj(signal), .5, .1))
+        line, _ = head_echo.find_head(signal)
+        self.assertTrue(line.near)
+        track = head_echo.measure(signal, line)['iq']
+        self.assertAlmostEqual(track.slope / 3000, 1, delta=.15)
+        self.assertAlmostEqual(track.crossing, 1.5, delta=.02)
+
+    def test_head_below_the_carrier(self):
+        signal = self.short_head(10000, -120, -600)
+        line, _ = head_echo.find_head(signal)
+        self.assertTrue(line.near)
+        self.assertGreater(line.begin, 1.49)
+        self.assertAlmostEqual(head_echo.measure(signal, line)['iq'].slope / 10000, 1, delta=.15)
+
+    def test_weak_head_is_found_with_the_help_of_another_station(self):
+        signal = self.short_head(3000, 330, 120, level=.2)
+        strength = head_echo.search_near(signal).strength
+        with patch.object(head_echo, 'NEAR_STRENGTH', strength + 1), patch.object(
+                head_echo, 'LINKED_STRENGTH', strength - 1):
+            self.assertIsNone(head_echo.find_head(signal)[0])
+            line, _ = head_echo.find_head(signal, 1.45, 3200)
+        self.assertAlmostEqual(line.crossing, 1.5, delta=.05)
+
+    @staticmethod
+    def short_head(slope, high, low, level=.6):
+        """Hlava jen mezi dvema kmitocty a od bodu odrazu v 1,5 s stopa na nosne."""
+        t = np.arange(int(3 * RATE)) / RATE
+        shift = slope * (1.5 - t)
+        head = (shift < high) & (shift > low)
+        return echo(RATE, 3, 1.5, slope, level=0) + 1.2 * (t > 1.5) + (
+            head * level * np.exp(-1j * np.pi * slope * (t - 1.5) ** 2))
+
     def test_short_recording(self):
         self.assertEqual(head_echo.find_head(np.ones(100, complex)), (None, None))
 
