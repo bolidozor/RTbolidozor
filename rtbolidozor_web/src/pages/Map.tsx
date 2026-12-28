@@ -2,15 +2,29 @@ import { divIcon } from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useEffect, useRef, useState } from 'react'
 import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet'
-import { observatoriesUrl, type Observatory } from '../lib/api'
+import { Link, useSearchParams } from 'react-router'
+import { getAllPages, gmnMatchesUrl, observatoriesUrl, type GmnMatch, type Observatory } from '../lib/api'
+import { readPeriod, type Period } from '../lib/period'
 import { playDetectionSound, subscribeToDetections } from '../lib/realtime'
 import { statusClass } from '../lib/stations'
 import { useJson } from '../lib/useJson'
 import './Leaflet.css'
 import './Map.css'
+import { Graves } from './MeteorLines'
+import PeriodPicker from './PeriodPicker'
+import SelectedMeteor from './SelectedMeteor'
+import Trajectories from './Trajectories'
 import { Icon, Notice } from './ui'
 
 const HIGHLIGHT_TIME = 3_000
+// From GRAVES to the eastern stations, so that the whole way of a signal is in view
+const VIEW: [[number, number], [number, number]] = [
+  [46.9, 5],
+  [51, 18.6],
+]
+
+// Older recordings have not been matched with cameras
+const MATCHED_SINCE = '2026-06-01'
 
 type Activity = 'inactive' | 'active' | 'event'
 
@@ -68,6 +82,14 @@ export default function MapPage() {
   const { data: observatories, error } = useJson<Observatory[]>(observatoriesUrl)
   const [sound, setSound] = useState(true)
   const { activity, heard, connected } = useDetections(sound)
+  const [params, setParams] = useSearchParams()
+  const period = readPeriod(params.get('from'), params.get('to'))
+  const seen = useJson<GmnMatch[]>(gmnMatchesUrl(period.from, period.to), 0, getAllPages)
+  const matches = seen.loading ? null : seen.data
+  const [selected, setSelected] = useState<string | null>(null)
+  const meteor = matches?.find(({ trajectory }) => trajectory.identifier === selected)
+  const small = window.innerWidth < 700
+  const showPeriod = ({ from, to }: Period) => setParams({ from, to }, { replace: true })
 
   return (
     <div className="map-view">
@@ -99,11 +121,50 @@ export default function MapPage() {
           </ol>
         )}
       </aside>
-      <MapContainer center={[49.8, 15.5]} zoom={window.innerWidth < 700 ? 6 : 7}>
+      <section className="seen" aria-label="Meteors seen by cameras">
+        <PeriodPicker period={period} onChange={showPeriod} />
+        {seen.error ? (
+          <Notice error>{seen.error}</Notice>
+        ) : meteor ? (
+          <SelectedMeteor match={meteor} onClose={() => setSelected(null)} />
+        ) : (
+          <p role="status">
+            {!matches ? (
+              'Loading…'
+            ) : matches.length === 0 ? (
+              <>
+                No meteors matched with cameras in these days.
+                {period.to < MATCHED_SINCE && ' Recordings from before June 2026 have not been matched yet.'}
+              </>
+            ) : (
+              <>
+                <Link to="/multibolid?gmn=1">
+                  {matches.length} {matches.length === 1 ? 'meteor' : 'meteors'}
+                </Link>{' '}
+                seen by cameras and heard by us: <i /> sure or probable, <i className="uncertain" /> uncertain
+              </>
+            )}
+          </p>
+        )}
+        <p className="muted">
+          Paths: <a href="https://globalmeteornetwork.org/data/">Global Meteor Network</a>,{' '}
+          <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+        </p>
+      </section>
+      <MapContainer
+        bounds={VIEW}
+        // On a phone, above the panel with the period
+        boundsOptions={small ? { paddingTopLeft: [24, 100], paddingBottomRight: [0, 200] } : undefined}
+        zoomSnap={0.25}
+      >
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
+        <Graves />
+        {matches && observatories && (
+          <Trajectories matches={matches} observatories={observatories} selected={selected} onSelect={setSelected} />
+        )}
         {observatories?.map((observatory) => (
           <Marker
             key={observatory.identifier}

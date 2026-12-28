@@ -326,7 +326,7 @@ class GmnMatchList(APIView):
     """
     Meteors heard by our stations and seen by the Global Meteor Network, newest first.
 
-    Filters: `from`, `to`, `shower`, `grade`. Trajectories: Global Meteor Network, CC BY 4.0.
+    Filters: `from`, `to`, `shower`, `grade`. `curves=0` leaves out the expected Doppler shifts. Trajectories: Global Meteor Network, CC BY 4.0.
     """
     def get(self, request):
         try:
@@ -335,7 +335,8 @@ class GmnMatchList(APIView):
             return Response({"error": "Invalid time format"}, status=400)
         paginator = CustomPagination()
         page = paginator.paginate_queryset(matches, request)
-        return paginator.get_paginated_response(GmnMatchSerializer(page, many=True).data)
+        context = {'curves': request.query_params.get('curves') != '0'}
+        return paginator.get_paginated_response(GmnMatchSerializer(page, many=True, context=context).data)
 
     @staticmethod
     def matches(params):

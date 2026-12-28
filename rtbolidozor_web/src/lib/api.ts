@@ -102,6 +102,8 @@ export interface GmnRecording {
 
 export interface GmnMatch {
   trajectory: GmnTrajectory
+  /** Identifier of the multi-station event. */
+  multibolid?: string | null
   grade: 'confirmed' | 'probable' | 'candidate'
   stations: number
   /** Speed of the head echo divided by the speed from the cameras. */
@@ -190,6 +192,17 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
   return response.json() as Promise<T>
 }
 
+/** All pages of a paged list. */
+export async function getAllPages<T>(url: string, signal?: AbortSignal): Promise<T[]> {
+  const first = await getJson<Page<T>>(url, signal)
+  if (!first.next) return first.results
+  const pages = Math.ceil(first.count / first.results.length)
+  const others = await Promise.all(
+    Array.from({ length: pages - 1 }, (_, i) => getJson<Page<T>>(`${url}&page=${i + 2}`, signal)),
+  )
+  return [first, ...others].flatMap((page) => page.results)
+}
+
 export const observatoriesUrl = '/api/v1/observatories/'
 export const statsUrl = '/api/v1/stats/'
 
@@ -207,6 +220,12 @@ export function eventsUrl(from: Date, to: Date): string {
 export function multiStationEventsUrl(from: Date, to: Date): string {
   const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), page_size: '500' })
   return `/api/v1/multiStationEvent/?${params}`
+}
+
+/** Meteors seen by cameras, from the first day to the last one ("2026-08-12"), both included. */
+export function gmnMatchesUrl(from: string, to: string): string {
+  const params = new URLSearchParams({ from: `${from}T00:00:00Z`, to: `${to}T23:59:59.999Z`, curves: '0', page_size: '100' })
+  return `/api/v1/gmnMatch/?${params}`
 }
 
 /** The snapshot endpoint takes the time as YYYYMMDDTHHMMSS. */

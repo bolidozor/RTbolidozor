@@ -38,6 +38,24 @@ const groups = [
   { ...group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)), rating: rating({ stars: 0.5, automatic: 0.5, parts: { stations: 0, times: 0.5, cameras: 0, head: 0 } }) },
   group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
 ]
+/** Paths around the first one, every other uncertain. */
+const matches = Array.from({ length: 24 }, (_, i) => {
+  const match = gmnMatch(heard, { grade: i % 2 ? 'candidate' : 'confirmed' })
+  const [north, east] = i ? [((i * 7) % 11) * 0.3 - 1, ((i * 5) % 13) * 0.6 - 2] : [0, 0]
+  const { begin_latitude, begin_longitude, end_latitude, end_longitude } = match.trajectory
+  return {
+    ...match,
+    multibolid: '11111111-1111-4111-8111-111111111111',
+    trajectory: {
+      ...match.trajectory,
+      identifier: `path-${i}`,
+      begin_latitude: begin_latitude + north,
+      end_latitude: end_latitude + north,
+      begin_longitude: begin_longitude + east,
+      end_longitude: end_longitude + east,
+    },
+  }
+})
 const minute = (time: number, back: number) => new Date(time - back * 60_000).toISOString()
 
 /** A stand-in for the PNG previews: a dark recording with one echo. */
@@ -78,6 +96,7 @@ export async function mockBackend(page: Page) {
               timeStatistics('2026-12-14T01:00:00Z', { station: s.identifier, marks_on_utc: i !== 3, marks_rejected: i % 3 }),
             ),
       observatories: () => observatories,
+      gmnMatch: () => pageOf(matches),
       events: () => pageOf(events),
       multiStationEvent: () => {
         const id = url.searchParams.get('id')

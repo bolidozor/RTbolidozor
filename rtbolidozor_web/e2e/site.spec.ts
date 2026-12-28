@@ -134,6 +134,38 @@ test('a detection lights up on the map', async ({ page }) => {
   await expect(page.locator('.marker.active')).toHaveCount(1)
 })
 
+test('a meteor seen by cameras shows how the stations heard it', async ({ page, hasTouch }) => {
+  await page.goto('/map')
+  await expect(page.locator('.track-target')).toHaveCount(24)
+  const lines = page.locator('.leaflet-overlay-pane path')
+  const before = await lines.count()
+  // The middle of the first path; its own box also covers places next to it
+  const middle = await page.locator('.track-target').first().evaluate((path: SVGPathElement) => {
+    const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!)
+    return { x, y }
+  })
+  if (hasTouch) await page.touchscreen.tap(middle.x, middle.y)
+  else {
+    await page.mouse.move(middle.x, middle.y)
+    // Five ways of the signal, the extension and the path itself
+    await expect(lines).toHaveCount(before + 7)
+    await page.mouse.move(5, 300)
+    await expect(lines).toHaveCount(before)
+    await page.mouse.click(middle.x, middle.y)
+  }
+  const meteor = page.getByRole('region', { name: 'Selected meteor' })
+  await expect(meteor.getByRole('list', { name: 'Heard by' }).getByRole('listitem')).toHaveCount(5)
+  await expect(lines).toHaveCount(before + 7)
+  await page.waitForTimeout(400)
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/path-${test.info().project.name}.png` })
+  await meteor.getByRole('button', { name: 'Close' }).click()
+  await expect(meteor).toHaveCount(0)
+  if (hasTouch) await page.touchscreen.tap(middle.x, middle.y)
+  else await page.mouse.click(middle.x, middle.y)
+  await meteor.getByRole('link', { name: 'Details' }).click()
+  await expect(page).toHaveURL(/\/multibolid\/11111111/)
+})
+
 test('picks an event in the timeline, steps to the next one and survives a reload', async ({ page }) => {
   await page.goto(`/events?${WINDOW}`)
   await page.locator('.dot').nth(5).click()

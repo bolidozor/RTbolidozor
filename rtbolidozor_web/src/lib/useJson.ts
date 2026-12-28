@@ -10,15 +10,20 @@ interface Loaded<T> {
 /**
  * Loads JSON from `url`, again whenever `url` or `version` changes.
  * While a new address loads, `data` still holds the previous answer.
+ * `load` must be the same function every time.
  */
-export function useJson<T>(url: string | null, version = 0) {
+export function useJson<T>(
+  url: string | null,
+  version = 0,
+  load: (url: string, signal: AbortSignal) => Promise<T> = getJson,
+) {
   const key = `${version} ${url}`
   const [state, setState] = useState<Loaded<T>>({ key: '', data: null, error: null })
 
   useEffect(() => {
     if (url === null) return
     const controller = new AbortController()
-    getJson<T>(url, controller.signal).then(
+    load(url, controller.signal).then(
       (data) => {
         if (!controller.signal.aborted) setState({ key, data, error: null })
       },
@@ -29,7 +34,7 @@ export function useJson<T>(url: string | null, version = 0) {
       },
     )
     return () => controller.abort()
-  }, [url, key])
+  }, [url, key, load])
 
   const loading = url !== null && state.key !== key
   return { data: state.data, error: loading ? null : state.error, loading }

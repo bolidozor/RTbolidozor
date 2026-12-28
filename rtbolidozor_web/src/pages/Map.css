@@ -82,4 +82,108 @@
   .live time {
     margin-right: 6px;
   }
+
+  .selected-meteor {
+    margin-top: 8px;
+
+    h2,
+    ul {
+      padding-inline: 8px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    header .close {
+      padding: 0;
+      border-color: transparent;
+      background: none;
+    }
+    h2 {
+      flex: 1;
+      margin: 0;
+      font-size: 1.05rem;
+    }
+    ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin: 8px 0;
+      list-style: none;
+    }
+    li i {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+    }
+  }
+
+  .seen {
+    position: absolute;
+    z-index: 1000;
+    right: 12px;
+    bottom: 40px;
+    width: min(400px, calc(100% - 24px));
+    padding: 8px;
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-size: 0.95rem;
+
+    p {
+      margin: 6px 8px 2px;
+    }
+    i {
+      display: inline-block;
+      width: 18px;
+      height: 4px;
+      border-radius: 2px;
+      vertical-align: middle;
+      background: #fddc9a;
+    }
+    i.uncertain {
+      background: #a99fb8;
+    }
+  }
+  .period {
+    display: flex;
+    gap: 4px;
+
+    input {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      padding: 8px 6px;
+      font-size: 16px;
+      color: var(--ink);
+      background: var(--ground);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    input::-webkit-calendar-picker-indicator {
+      margin: 0;
+      padding: 0;
+    }
+    .button {
+      flex: none;
+      padding-inline: 6px;
+    }
+  }
+
+  /* On a phone the selected meteor needs the room for its lines */
+  @media (max-width: 699px) {
+    &:has(.selected-meteor) :is(.live, .period) {
+      display: none;
+    }
+    .selected-meteor {
+      margin-top: 0;
+    }
+    .seen {
+      font-size: 0.875rem;
+    }
+    .period input::-webkit-calendar-picker-indicator {
+      display: none;
+    }
+  }
 }

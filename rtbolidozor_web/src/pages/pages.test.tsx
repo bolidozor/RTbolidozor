@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { MultiStationEvent } from '../lib/api'
@@ -534,6 +534,7 @@ describe('map', () => {
         observatory('AAA', [station('AAA-R1')]),
         observatory('BBB', [station('BBB-R1')]),
       ],
+      '/api/v1/gmnMatch/': page([]),
     })
     const { container } = renderApp('/map')
     await waitFor(() => expect(container.querySelectorAll('.marker.inactive')).toHaveLength(2))
@@ -541,5 +542,31 @@ describe('map', () => {
     expect(container.querySelectorAll('.marker.event')).toHaveLength(1)
     expect(container.querySelectorAll('.marker.inactive')).toHaveLength(1)
     expect(within(screen.getByLabelText('Live detections')).getByRole('listitem')).toHaveTextContent('BBB')
+  })
+
+  it('shows meteors seen by cameras in the chosen days, and says where the paths come from', async () => {
+    vi.stubGlobal('WebSocket', class { close() {} })
+    const heard = [event(1, '2026-08-12T21:22:41Z'), event(2, '2026-08-12T21:22:41Z', station('BBB-R1'))]
+    const path = '/api/v1/gmnMatch/?from=2026-08-01T00%3A00%3A00Z&to=2026-08-31T23%3A59%3A59.999Z&curves=0&page_size=100'
+    const second = gmnMatch(heard, { grade: 'candidate' })
+    second.trajectory.identifier = 'second'
+    const requests = mockApi({
+      '/api/v1/observatories/': [observatory('AAA', [station('AAA-R1')])],
+      '/api/v1/gmnMatch/': page([]),
+      [path]: page([gmnMatch(heard)], { count: 2, next: 'more' }),
+      [`${path}&page=2`]: page([second], { count: 2 }),
+    })
+    const { container, address } = renderApp('/map?from=2026-08-01&to=2026-12-01')
+    const panel = within(await screen.findByRole('region', { name: 'Meteors seen by cameras' }))
+    expect(await panel.findByRole('link', { name: '2 meteors' })).toHaveAttribute('href', '/multibolid?gmn=1')
+    expect(panel.getByRole('link', { name: 'Global Meteor Network' })).toBeInTheDocument()
+    expect(panel.getByRole('link', { name: 'CC BY 4.0' })).toBeInTheDocument()
+    await waitFor(() => expect(container.querySelectorAll('.track-target')).toHaveLength(2))
+    fireEvent.change(panel.getByLabelText('To'), { target: { value: '0002-01-20' } })
+    expect(address()).toBe('/map?from=2026-08-01&to=2026-12-01')
+    fireEvent.change(panel.getByLabelText('To'), { target: { value: '2026-01-31' } })
+    expect(address()).toBe('/map?from=2026-01-31&to=2026-01-31')
+    expect(await panel.findByText(/before June 2026 have not been matched/)).toBeInTheDocument()
+    expect(requests.at(-1)).toContain('from=2026-01-31')
   })
 })

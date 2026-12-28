@@ -246,6 +246,8 @@ class MatchTest(TestCase):
         curve = result['results'][1]['recordings'][0]['curve']
         self.assertEqual(curve[20][0], 0)
         self.assertLess(abs(curve[20][1]), 20)
+        short = self.client.get('/api/v1/gmnMatch/', {'curves': '0'}).json()['results']
+        self.assertEqual(short[1]['recordings'][0]['curve'], [])
         self.assertEqual(self.client.get('/api/v1/gmnMatch/', {'shower': 'GEM'}).json()['count'], 0)
         self.assertEqual(self.client.get('/api/v1/gmnMatch/', {'from': 'x'}).status_code, 400)
 

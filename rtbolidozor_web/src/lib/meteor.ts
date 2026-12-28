@@ -14,6 +14,8 @@ const HEIGHTS_KM = [60, 140]
 /** One color for each station of a meteor. They pass the contrast and color blindness checks on the cards. */
 const COLORS = ['#f0624f', '#9a6cf0', '#1f9e8a', '#c98500', '#3987e5', '#d55181']
 export const OTHER_COLOR = '#a99fb8'
+/** Paths seen by cameras. */
+export const PATH_COLOR = '#fddc9a'
 
 /** Colors by station identifier, the same in the map, the charts and the list of recordings. */
 export function stationColors(stations: string[]): Record<string, string> {
