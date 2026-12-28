@@ -5,6 +5,7 @@ import json
 import signal
 import subprocess
 import sys
+from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 from collections import defaultdict
 from contextlib import contextmanager
@@ -203,7 +204,7 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
 
                             if needs_to_parse:
                                 print("Parsing meta file: ", file)
-                                df = pd.read_csv(file, sep=';', comment='#', header=0,
+                                df = pd.read_csv(file, sep=';', comment='#', header=None,
                                                  names=['filename', 'noise', 'peak_f', 'mag', 'duration'])
                                 for _, row in df[df['filename'].str.contains('_met.fits', na=False)].iterrows():
                                     obj = File.objects.filter(name=row['filename']).first()
@@ -334,21 +335,33 @@ def run_meteor_clusterer():
             return multibolids.recompute_estimated()
 
 
-def _met_path_to_meta_csv(path):
+def _meta_csv_paths(path):
+    """Kde muze byt radek nahravky: meta.csv jeji hodiny a te dalsi.
+
+    Nektere stanice zacinaji novy soubor uprostred hodiny, napr. DDMTREBIC-R4 v cervnu 2026 v :31.
+    """
     parts = path.split('/')
     try:
         met_idx = parts.index('meteors')
+        hour = datetime.strptime(''.join(parts[met_idx + 1:met_idx + 5]), '%Y%m%d%H')
     except ValueError:
+        return []
+    station = parts[-1].split('_')[1] if '_' in parts[-1] else ''
+    base = '/'.join(parts[:met_idx])
+    return [f'{base}/data/{h:%Y/%m/%d/%Y%m%d%H}0000_{station}_meta.csv' for h in (hour, hour + timedelta(hours=1))]
+
+
+@lru_cache(maxsize=4)
+def _read_meta_csv(path):
+    """{jmeno _met.fits: radek}, nebo None, kdyz soubor chybi nebo nejde precist."""
+    if not os.path.exists(path):
         return None
-    base    = '/'.join(parts[:met_idx])
-    year    = parts[met_idx + 1]
-    month   = parts[met_idx + 2]
-    day     = parts[met_idx + 3]
-    hour    = parts[met_idx + 4]
-    fname   = parts[-1]
-    station = fname.split('_')[1] if '_' in fname else ''
-    meta_name = f"{year}{month}{day}{hour}0000_{station}_meta.csv"
-    return f"{base}/data/{year}/{month}/{day}/{meta_name}"
+    try:
+        df = pd.read_csv(path, sep=';', comment='#', header=None, names=['filename', 'noise', 'peak_f', 'mag', 'duration'])
+        return {row['filename']: row for row in df[df['filename'].str.contains('_met.fits', na=False)].to_dict('records')}
+    except Exception as e:
+        print(f"\n  Chyba cteni {path}: {e}")
+        return None
 
 
 def backfill_params(date_from=None, date_to=None):
@@ -378,6 +391,7 @@ def backfill_params(date_from=None, date_to=None):
     print(f"Kombinaci (stanice x mesic): {len(combo_list)}")
 
     total_updated = total_nofile = total_notfound = 0
+    _read_meta_csv.cache_clear()        # soubory mezitim mohly prirust
 
     for i, combo in enumerate(combo_list):
         station = combo['station_id']
@@ -394,31 +408,24 @@ def backfill_params(date_from=None, date_to=None):
         meta_map = defaultdict(list)
         for event in chunk_qs.iterator(chunk_size=2000):
             path = str(event.met_file.file_path)
-            meta_path = _met_path_to_meta_csv(path)
-            if meta_path:
-                meta_map[meta_path].append((event, path.split('/')[-1]))
+            meta_paths = _meta_csv_paths(path)
+            if meta_paths:
+                meta_map[tuple(meta_paths)].append((event, path.split('/')[-1]))
 
         updated = skipped_nofile = skipped_notfound = 0
 
-        for meta_path, ev_list in meta_map.items():
-            if not os.path.exists(meta_path):
+        for meta_paths, ev_list in sorted(meta_map.items(), key=lambda item: item[0]):
+            tables = [t for t in map(_read_meta_csv, meta_paths) if t is not None]
+            if not tables:
                 skipped_nofile += len(ev_list)
-                continue
-            try:
-                df = pd.read_csv(meta_path, sep=';', comment='#', header=0,
-                                 names=['filename', 'noise', 'peak_f', 'mag', 'duration'])
-                df_met = df[df['filename'].str.contains('_met.fits', na=False)]
-                row_map = {row['filename']: row for _, row in df_met.iterrows()}
-            except Exception as e:
-                print(f"\n  Chyba cteni {meta_path}: {e}")
                 continue
 
             bulk = []
             for event, met_name in ev_list:
-                if met_name not in row_map:
+                row = next((t[met_name] for t in tables if met_name in t), None)
+                if row is None:
                     skipped_notfound += 1
                     continue
-                row = row_map[met_name]
                 changed = False
                 if event.duration is None and pd.notna(row.get('duration')):
                     event.duration = float(row['duration'])
