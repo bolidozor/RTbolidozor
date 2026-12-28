@@ -4,6 +4,7 @@ import { previewUrl, type MultiStationEvent, type Page } from '../lib/api'
 import { formatClock, formatDate, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
 import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
+import MetadataList from './MetadataList'
 import './Multibolid.css'
 import { Icon, Notice, PageHead, Segmented } from './ui'
 
@@ -71,6 +72,8 @@ function Group({ group }: { group: MultiStationEvent }) {
           <CameraPath match={match} />
         </Suspense>
       ))}
+
+      <MetadataList metadata={group.metadata} />
 
       <details>
         <summary>Times and files</summary>

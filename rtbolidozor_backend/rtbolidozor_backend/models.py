@@ -6,6 +6,13 @@ from django.dispatch import receiver
 from django.utils.timezone import make_aware
 from datetime import datetime
 
+from .metadata import validate_metadata
+
+
+def MetadataField():
+    return models.JSONField(null=True, blank=True, validators=[validate_metadata],
+                            help_text="Any JSON object, up to 16 KB. Shown publicly on the web and in the API.")
+
 
 class UUIDMixin(models.Model):
     id = models.UUIDField(
@@ -39,6 +46,7 @@ class Observatory(models.Model):
     latitude = models.DecimalField(max_digits=9, decimal_places=6)
     longitude = models.DecimalField(max_digits=9, decimal_places=6)
     altitude = models.FloatField(null=True, blank=True, help_text="Metres above sea level, for the geometry of meteor paths")
+    metadata = MetadataField()
 
 
     def get_stations(self):
@@ -72,6 +80,7 @@ class Station(models.Model):
     last_active = models.DateTimeField(default=datetime(2000, 1, 1, 0, 0, 0))
     mark_threshold = models.FloatField(default=3.0, help_text="Minimum score of a GPS mark; noisy stations need less")
     write_delay = models.FloatField(default=0.89, help_text="Delay between the end of a snapshot and its DATE, in seconds")
+    metadata = MetadataField()
 
     def __str__(self):
         return f"Station {self.identifier} - {self.name}"
@@ -143,6 +152,7 @@ class Snapshot(models.Model):
     station = models.ForeignKey('Station', on_delete=models.CASCADE, related_name='snapshot')
     timestamp = models.DateTimeField("Snapshot timestamp, start of the observation", null=True, blank=True)
     duration = models.FloatField(help_text="Duration of the snapshot in seconds", null=True, blank=True)
+    metadata = MetadataField()
 #TODO: Pridat metadata (peakf, magnitude, noise)
 
 class Event(models.Model):
@@ -159,6 +169,7 @@ class Event(models.Model):
     corrected_start_time = models.DateTimeField(null=True, db_index=True, help_text="Corrected start time of the event")
     time_source = models.CharField(max_length=12, choices=TIME_SOURCES, null=True, blank=True, db_index=True, help_text="Where the corrected time comes from; empty until the first attempt")
     time_error = models.FloatField(null=True, blank=True, help_text="Estimated error of the corrected time in seconds")
+    metadata = MetadataField()
 #TODO: pridat noise 
 
     def __str__(self):
@@ -284,6 +295,7 @@ class MultiStationEvent(UUIDMixin):
     replaced_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replaces', help_text="The multi-station event this one was merged into")
     created_at = models.DateTimeField(auto_now_add=True, null=True)
     changed_at = models.DateTimeField(null=True, blank=True, db_index=True, help_text="Last change of the recordings, times or status")
+    metadata = MetadataField()
 
     def __str__(self):
         return f"MultiStationEvent at {self.timestamp}"

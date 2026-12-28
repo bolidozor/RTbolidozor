@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router'
 import { observatoriesUrl, type Observatory } from '../lib/api'
 import { isOnline, rmobUrl, sortObservatories, statusClass } from '../lib/stations'
 import { useJson } from '../lib/useJson'
+import MetadataList from './MetadataList'
 import './Stations.css'
 import { Icon, Notice, PageHead } from './ui'
 
@@ -20,8 +21,9 @@ function ObservatoryCard({ observatory }: { observatory: Observatory }) {
           <Icon name="link" />
         </a>
       </div>
+      <MetadataList metadata={observatory.metadata} />
       <ul className="receivers">
-        {[...observatory.stations].reverse().map(({ identifier, status }) => (
+        {[...observatory.stations].reverse().map(({ identifier, status, metadata }) => (
           <li key={identifier}>
             <strong>{identifier}</strong> <span className={`status ${statusClass(status)}`}>{status}</span>
             {status === 'active' && <Link to={`/clocks?station=${encodeURIComponent(identifier)}`}>Clocks</Link>}
@@ -30,6 +32,7 @@ function ObservatoryCard({ observatory }: { observatory: Observatory }) {
                 <img src={rmobUrl(identifier)} alt={`RMOB chart of ${identifier}`} loading="lazy" />
               </a>
             )}
+            <MetadataList metadata={metadata} />
           </li>
         ))}
       </ul>

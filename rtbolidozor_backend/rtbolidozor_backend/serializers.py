@@ -5,6 +5,15 @@ from .snapshot_times import shown_time
 
 
 
+class MetadataField(serializers.JSONField):
+    """Prazdna metadata jsou v API vzdy {}."""
+    def __init__(self, **kwargs):
+        super().__init__(read_only=True, **kwargs)
+
+    def get_attribute(self, instance):
+        return super().get_attribute(instance) or {}
+
+
 class StationSerializer(serializers.ModelSerializer):
     # Meta class to specify the model and fields to be used in the serializer
     class Meta:
@@ -16,9 +25,19 @@ class StationSerializer(serializers.ModelSerializer):
             'observatory',
             'status',
         ]
-        
+
+
+class StationWithMetadataSerializer(StationSerializer):
+    """Pro vypisy stanic. U udalosti by se metadata stanice opakovala v kazdem radku."""
+    metadata = MetadataField()
+
+    class Meta(StationSerializer.Meta):
+        fields = [*StationSerializer.Meta.fields, 'metadata']
+
+
 class ObservatorySerializer(serializers.ModelSerializer):
     stations = serializers.SerializerMethodField()
+    metadata = MetadataField()
     #stations = StationSerializer(many=True, read_only=True)
     class Meta:
         model = Observatory
@@ -28,12 +47,13 @@ class ObservatorySerializer(serializers.ModelSerializer):
             'location',
             'latitude',
             'longitude',
-            'stations'
+            'stations',
+            'metadata',
         ]
     
     def get_stations(self, obj):
         stations = obj.stations.order_by('name', 'status')
-        return StationSerializer(stations, many=True).data
+        return StationWithMetadataSerializer(stations, many=True).data
 
 class FileSerializer(serializers.ModelSerializer):
     class Meta:
@@ -43,9 +63,11 @@ class FileSerializer(serializers.ModelSerializer):
 
 class SnapshotSerializer(serializers.ModelSerializer):
     snap_file = FileSerializer()
+    metadata = MetadataField()
+
     class Meta:
         model = Snapshot
-        fields = ['id', 'snap_file', 'station', 'timestamp', 'duration']
+        fields = ['id', 'snap_file', 'station', 'timestamp', 'duration', 'metadata']
 
     def to_representation(self, snapshot):
         data = super().to_representation(snapshot)
@@ -58,10 +80,11 @@ class EventSerializer(serializers.ModelSerializer):
     station = StationSerializer()
     met_file = FileSerializer()
     raw_file = FileSerializer()
+    metadata = MetadataField()
 
     class Meta:
         model = Event
-        fields = ['id', 'obs_start_time', 'corrected_start_time', 'time_source', 'time_error', 'peak_frequency', 'magnitude', 'duration', 'station', 'met_file', 'raw_file']
+        fields = ['id', 'obs_start_time', 'corrected_start_time', 'time_source', 'time_error', 'peak_frequency', 'magnitude', 'duration', 'station', 'met_file', 'raw_file', 'metadata']
 
 
 
@@ -98,10 +121,11 @@ class GmnMatchSerializer(serializers.ModelSerializer):
 class MultiStationEventSerializer(serializers.ModelSerializer):
     events = EventSerializer(many=True)
     gmn = GmnMatchSerializer(source='shown_gmn_matches', many=True)
+    metadata = MetadataField()
 
     class Meta:
         model = MultiStationEvent
-        fields = ['id', 'timestamp', 'status', 'changed_at', 'events', 'gmn']
+        fields = ['id', 'timestamp', 'status', 'changed_at', 'metadata', 'events', 'gmn']
 
 
 class TimeStatisticsSerializer(serializers.ModelSerializer):

@@ -596,7 +596,8 @@ def apply_to_events(recordings):
     names = list(by_name)
     updated = 0
     for i in range(0, len(names), 1000):
-        events = list(Event.objects.filter(met_file__name__in=names[i:i + 1000]).select_related('met_file'))
+        events = list(Event.objects.filter(
+            met_file__name__in=names[i:i + 1000]).select_related('met_file').defer('metadata'))
         for event in events:
             recording = by_name[event.met_file.name]
             event.time_source, event.time_error = recording.source, recording.error
@@ -720,7 +721,7 @@ def estimate_new_events(station, station_dirs, now=None):
     now = now or datetime.now(timezone.utc)
     events = list(Event.objects.filter(
         station=station, time_source__isnull=True, met_file__isnull=False,
-        obs_start_time__gte=now - CONTEXT).select_related('met_file'))
+        obs_start_time__gte=now - CONTEXT).select_related('met_file').defer('metadata'))
     if not events:
         return 0
 

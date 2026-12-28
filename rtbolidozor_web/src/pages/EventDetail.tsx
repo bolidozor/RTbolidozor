@@ -12,6 +12,7 @@ import { formatDate, formatDateTime, formatPreciseClock, toSeconds } from '../li
 import { eventTime, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import Js9Image from './Js9Image'
+import MetadataList from './MetadataList'
 import { Icon } from './ui'
 
 export type Viewer = 'htfits' | 'js9'
@@ -102,6 +103,7 @@ export default function EventDetail({ event, viewer, onClose, onPrevious, onNext
             </div>
           ))}
         </dl>
+        <MetadataList metadata={event.metadata} />
         <div className="actions">
           {met && (
             <a href={met.link} className="button">

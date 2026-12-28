@@ -1,9 +1,13 @@
+/** Free-form JSON that anyone with the right to change the record can add; {} when empty. */
+export type Metadata = Record<string, unknown>
+
 export interface Station {
   identifier: string
   name: string
   location: string
   observatory: string
   status: string
+  metadata?: Metadata
 }
 
 export interface Observatory {
@@ -14,6 +18,7 @@ export interface Observatory {
   latitude: string | number
   longitude: string | number
   stations: Station[]
+  metadata?: Metadata
 }
 
 export interface DataFile {
@@ -35,6 +40,7 @@ export interface MeteorEvent {
   station: Station
   met_file: DataFile | null
   raw_file: DataFile | null
+  metadata?: Metadata
 }
 
 export interface MultiStationEvent {
@@ -42,6 +48,7 @@ export interface MultiStationEvent {
   timestamp: string
   status: 'preliminary' | 'precise' | 'cancelled'
   events: MeteorEvent[]
+  metadata?: Metadata
   gmn?: GmnMatch[]
 }
 

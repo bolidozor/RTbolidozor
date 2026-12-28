@@ -1,12 +1,45 @@
+import json
 from datetime import datetime, timezone
 
 from django.contrib import admin
 from django.contrib import messages
+from django.db import models
+from django.forms import JSONField
+from django.forms.fields import InvalidJSONInput
 from .models import Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, GmnMatch, GmnRecording, RecordingTime, TimeStatistics
 
 from import_export.admin import ExportMixin, ImportExportModelAdmin
 from import_export import resources
 
+
+
+class MetadataFormField(JSONField):
+    """JSON odsazeny a s diakritikou, ne s \\u kody."""
+    def prepare_value(self, value):
+        if isinstance(value, InvalidJSONInput):
+            return value
+        return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+class MetadataAdmin(admin.ModelAdmin):
+    formfield_overrides = {models.JSONField: {'form_class': MetadataFormField}}
+
+
+class ComputedAdmin(MetadataAdmin):
+    """Zaznam, ktery plni indexace a kalibrace: rucne se u nej meni jen metadata.
+
+    Uklada se jen zmenene pole, takze dlouho otevreny formular neprepise novejsi vysledek kalibrace.
+    """
+    def get_readonly_fields(self, request, obj=None):
+        if obj is None:
+            return self.readonly_fields
+        return [f.name for f in (*obj._meta.fields, *obj._meta.many_to_many) if f.name != 'metadata']
+
+    def save_model(self, request, obj, form, change):
+        if change:
+            obj.save(update_fields=form.changed_data)
+        else:
+            super().save_model(request, obj, form, change)
 
 
 # Resource třídy pro Import-Export
@@ -52,7 +85,7 @@ class StationResource(resources.ModelResource):
 
 
 @admin.register(Observatory)
-class ObservatoryAdmin(ExportMixin, admin.ModelAdmin):
+class ObservatoryAdmin(ExportMixin, MetadataAdmin):
     resource_class = ObservatoryResource
     search_help_text = ""
     list_display = ('identifier', 'name', 'location', 'latitude', 'longitude', 'station_count')
@@ -66,7 +99,7 @@ class ObservatoryAdmin(ExportMixin, admin.ModelAdmin):
 
 
 @admin.register(Station)
-class StationAdmin(ExportMixin, admin.ModelAdmin):
+class StationAdmin(ExportMixin, MetadataAdmin):
     resource_class = StationResource
     list_display = ('identifier', 'name', 'observatory', 'status', 'last_active')
     search_help_text = ""
@@ -80,8 +113,27 @@ class StationAdmin(ExportMixin, admin.ModelAdmin):
 #admin.site.register(Observatory)
 admin.site.register(BolidozorUser)
 
-admin.site.register(Event)
-admin.site.register(Snapshot)
+
+@admin.register(Event)
+class EventAdmin(ComputedAdmin):
+    list_display = ('id', 'station', 'obs_start_time', 'corrected_start_time', 'duration', 'magnitude')
+    list_filter = ('station',)
+    list_select_related = ('station',)
+    ordering = ('-id',)
+    raw_id_fields = ('met_file', 'raw_file')
+    show_full_result_count = False
+
+
+@admin.register(Snapshot)
+class SnapshotAdmin(ComputedAdmin):
+    list_display = ('id', 'station', 'timestamp', 'duration')
+    list_filter = ('station',)
+    list_select_related = ('station',)
+    ordering = ('-id',)
+    raw_id_fields = ('snap_file',)
+    show_full_result_count = False
+
+
 #admin.site.register(EventMetadata)
 
 admin.site.register(File)
@@ -100,7 +152,7 @@ class CachedStatsAdmin(admin.ModelAdmin):
 
 
 @admin.register(MultiStationEvent)
-class MultiStationEventAdmin(admin.ModelAdmin):
+class MultiStationEventAdmin(ComputedAdmin):
     list_display = ('timestamp', 'status', 'created_at', 'changed_at')
     list_filter = ('status',)
     ordering = ('-timestamp',)

@@ -7,8 +7,9 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from django.db import connection, transaction
-from django.db.models import Max, Min
+from django.db.models import Max, Min, Prefetch
 
+from .metadata import combine
 from .models import CachedStats, Event, MultiStationEvent
 
 MIN_STATIONS = 3
@@ -65,7 +66,7 @@ def _group_chunk(events):
 
 
 def _timed_events(start, end):
-    return Event.objects.filter(time_source__in=TIMED, corrected_start_time__range=(start, end))
+    return Event.objects.filter(time_source__in=TIMED, corrected_start_time__range=(start, end)).defer('metadata')
 
 
 def _match_old(groups, old):
@@ -89,6 +90,15 @@ def _match_old(groups, old):
     return result
 
 
+def _take_metadata(multibolid, other):
+    """Prida k multibolidu metadata toho, ktery se s nim spojil; tomu zustanou taky."""
+    found = dict(MultiStationEvent.objects.select_for_update().filter(
+        pk__in=[multibolid.pk, other.pk]).order_by('pk').values_list('pk', 'metadata'))
+    if found[other.pk]:
+        MultiStationEvent.objects.filter(pk=multibolid.pk).update(
+            metadata=combine(found[multibolid.pk], found[other.pk]))
+
+
 def recompute(start, end):
     """Znovu seskupi udalosti s opravenym zacatkem mezi start a end."""
     low, high = start - MARGIN, end + MARGIN
@@ -101,7 +111,8 @@ def recompute(start, end):
         events = {e.pk: e for e in _timed_events(low, high)}
         old = []
         for multibolid in MultiStationEvent.objects.filter(
-                events__in=list(events), replaced_by__isnull=True).distinct().prefetch_related('events'):
+                events__in=list(events), replaced_by__isnull=True).distinct().defer('metadata').prefetch_related(
+                    Prefetch('events', queryset=Event.objects.defer('metadata'))):
             members = list(multibolid.events.all())
             if any(e.time_source in TIMED and e.pk not in events for e in members):
                 # Zasahuje za okraj obdobi, takze by se tu rozdelil
@@ -141,6 +152,7 @@ def recompute(start, end):
                     counts['merged'] += 1
                 other.status, other.replaced_by, other.changed_at = 'cancelled', multibolid, now
                 other.save()
+                _take_metadata(multibolid, other)
                 kept.add(other.pk)
 
         for multibolid, _ in old:

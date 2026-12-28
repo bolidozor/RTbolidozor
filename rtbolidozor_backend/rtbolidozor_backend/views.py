@@ -2,19 +2,28 @@ import csv
 
 from django.shortcuts import render
 
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.exceptions import ValidationError as InvalidRequest
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 
+from .metadata import patch, validate_metadata
 from .models import GmnMatch, GmnRecording, Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
-from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, SnapshotSerializer, MultiStationEventSerializer, EventSerializer, TimeStatisticsSerializer
+from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, StationWithMetadataSerializer, SnapshotSerializer, MultiStationEventSerializer, EventSerializer, TimeStatisticsSerializer
 from .snapshot_times import snapshots_between
 from rest_framework import generics
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Prefetch
 
 from django.utils import timezone
 from datetime import timedelta
 
+
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 
 from django.http import JsonResponse, HttpResponse, Http404
 from channels.layers import get_channel_layer
@@ -37,7 +46,7 @@ class ObservatoryDetail(APIView):
 class ObservatoryStations(APIView):
     def get(self, request, identifier):
         observatory = Observatory.objects.get(identifier=identifier)
-        serializer = StationSerializer(observatory.stations, many=True)
+        serializer = StationWithMetadataSerializer(observatory.stations, many=True)
         return Response(serializer.data)
 
 class StationList(APIView):
@@ -49,14 +58,14 @@ class StationList(APIView):
         else:
             stations = Station.objects.all()
 
-        serializer = StationSerializer(stations, many=True)
+        serializer = StationWithMetadataSerializer(stations, many=True)
         return Response(serializer.data)
 
 
 class StationDetail(APIView):
     def get(self, request, identifier):
         station = Station.objects.get(identifier=identifier)
-        serializer = StationSerializer(station)
+        serializer = StationWithMetadataSerializer(station)
         return Response(serializer.data)
 
 
@@ -180,7 +189,7 @@ class EventListView(generics.ListAPIView):
     pagination_class = EventPagination
 
     def get_queryset(self):
-        qs = Event.objects.select_related('station', 'met_file', 'raw_file').order_by('obs_start_time')
+        qs = Event.objects.select_related('station', 'met_file', 'raw_file').defer('station__metadata').order_by('obs_start_time')
         from_param = self.request.query_params.get('from')
         to_param   = self.request.query_params.get('to')
         station    = self.request.query_params.get('station')
@@ -191,6 +200,73 @@ class EventListView(generics.ListAPIView):
         if station:
             qs = qs.filter(station__identifier=station)
         return qs
+
+
+class MayChangeObject(BasePermission):
+    """Kazdy smi cist. Registrace je otevrena, takze zapis chce pravo menit dany druh zaznamu."""
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return True
+        model = view.model()
+        return request.user.has_perm(f'{model._meta.app_label}.change_{model._meta.model_name}')
+
+
+class MetadataView(APIView):
+    """
+    Free-form JSON metadata of one record.
+
+    `kind` is `event`, `multiStationEvent`, `station`, `observatory` or `snapshot`, `identifier` is its id.
+    Anyone may read. Writing needs a token of a user who may change such records.
+    """
+    KINDS = {'event': Event, 'multiStationEvent': MultiStationEvent, 'station': Station,
+             'observatory': Observatory, 'snapshot': Snapshot}
+    authentication_classes = [TokenAuthentication, SessionAuthentication]
+    permission_classes = [MayChangeObject]
+
+    def model(self):
+        try:
+            return self.KINDS[self.kwargs['kind']]
+        except KeyError:
+            raise Http404
+
+    def find(self, rows):
+        identifier = self.kwargs['identifier']
+        try:
+            if rows.model is MultiStationEvent:
+                identifier = MultiStationEventViewSet.current_id(identifier)
+            row = rows.filter(pk=identifier).only('pk', 'metadata').first()
+        except (ValueError, ValidationError):
+            row = None
+        if row is None:
+            raise Http404
+        return row
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request, kind, identifier):
+        return Response(self.find(self.model().objects).metadata or {})
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
+    def patch(self, request, kind, identifier):
+        """Change the keys that are sent and keep the others; null deletes a key (JSON Merge Patch)."""
+        return self.write(request.data, patch)
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
+    def put(self, request, kind, identifier):
+        """Replace all metadata; {} deletes them."""
+        return self.write(request.data, lambda old, new: new)
+
+    def write(self, data, change):
+        try:
+            validate_metadata(data)
+            with transaction.atomic():
+                row = self.find(self.model().objects.select_for_update())
+                metadata = change(row.metadata, data)
+                validate_metadata(metadata)
+                row.metadata = metadata or None
+                row.save(update_fields=['metadata'])
+        except ValidationError as e:
+            raise InvalidRequest({'error': e.messages[0]})
+        return Response(metadata)
 
 
 class TimeStatisticsList(APIView):

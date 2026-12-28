@@ -12,7 +12,7 @@ import hashlib
 import pandas as pd
 
 import redis as redis_lib
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from . import gmn, multibolids
 from .annual_profile import annual_profile
 from .models import Snapshot, File, Event, Station, MultiStationEvent
@@ -59,6 +59,11 @@ def md5Checksum(filePath):
            m.update(data)
         return m.hexdigest()
     
+def save_indexed(row, *fields):
+    """Ulozi radek; u existujiciho jen pole ze souboru, at se neprepisou metadata a kalibrovany cas."""
+    row.save(update_fields=None if row._state.adding else fields)
+
+
 def daterange(start_date, end_date):
     """Generátor pro iteraci přes kalendářní dny, včetně obou krajních."""
     for n in range((end_date.date() - start_date.date()).days + 1):
@@ -132,7 +137,7 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                     ofile.snapshots = osnap
                                 
                                 osnap.timestamp, osnap.duration = snapshot_time(fits.getheader(file, 1), ostat, name)
-                                osnap.save()
+                                save_indexed(osnap, 'timestamp', 'duration')
                                 # Cas z nazvu souboru, stejne jako v station_status; DATE v hlavicce muze byt chybny
                                 if newest_snapshot is None or datetime_obj > newest_snapshot:
                                     newest_snapshot = datetime_obj
@@ -171,7 +176,7 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                         setattr(oevent, attr, float(val))
                                 except KeyError:
                                     pass
-                            oevent.save()
+                            save_indexed(oevent, 'obs_start_time', 'duration', 'peak_frequency', 'magnitude')
 
                             ofile.indexed = True
                             ofile.save()
@@ -203,7 +208,7 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                             oevent.peak_frequency = float(row['peak_f']) if pd.notna(row['peak_f']) else oevent.peak_frequency
                                             oevent.magnitude = float(row['mag']) if pd.notna(row['mag']) else oevent.magnitude
                                             oevent.duration = float(row['duration']) if pd.notna(row['duration']) else oevent.duration
-                                            oevent.save()
+                                            save_indexed(oevent, 'obs_start_time', 'duration', 'peak_frequency', 'magnitude')
                                         except Exception as e:
                                             print("Error metadata-met: ", e)
 
@@ -316,6 +321,7 @@ def backfill_params(date_from=None, date_to=None):
         .filter(met_file__isnull=False)
         .filter(Q(duration__isnull=True) | Q(peak_frequency__isnull=True) | Q(magnitude__isnull=True))
         .select_related('met_file')
+        .defer('metadata')
     )
     if date_from:
         base_qs = base_qs.filter(obs_start_time__gte=date_from)
@@ -561,9 +567,10 @@ def _generate_statistics():
         .order_by('-count'))
 
     multibolid_counts = {}
-    for mse in MultiStationEvent.objects.exclude(status='cancelled').prefetch_related('events__station'):
+    for mse in MultiStationEvent.objects.exclude(status='cancelled').defer('metadata').prefetch_related(
+            Prefetch('events', queryset=Event.objects.only('station'))):
         for ev in mse.events.all():
-            sid = ev.station.identifier
+            sid = ev.station_id
             multibolid_counts[sid] = multibolid_counts.get(sid, 0) + 1
 
     station_totals = [

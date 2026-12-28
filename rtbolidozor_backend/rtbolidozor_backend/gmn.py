@@ -208,7 +208,7 @@ def _fingerprint(trajectory, events):
 def save_match(trajectory, reflections, found, places):
     """Ulozi shodu drahy s nahravkami; nezmenenou znovu nemeri. Vraci jeji stupen."""
     events = {e.station_id: e for e in Event.objects.filter(
-        pk__in=[pk for pk, _ in found.values()]).select_related('met_file', 'raw_file')}
+        pk__in=[pk for pk, _ in found.values()]).select_related('met_file', 'raw_file').defer('metadata')}
     multibolid = _find_multibolid([e.pk for e in events.values()])
     inputs = _fingerprint(trajectory, events.values())
     old = GmnMatch.objects.filter(pk=trajectory.identifier).first()

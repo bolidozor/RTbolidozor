@@ -82,6 +82,16 @@ describe('event browser', () => {
     expect(address()).toBe(EVENTS)
   })
 
+  it('shows metadata only when the event has some', async () => {
+    const [first, second] = events
+    mockApi({ ...answers, '/api/v1/events/': page([{ ...first, metadata: { note: 'Bright', fit: { speed: 59.1 }, checked: true } }, { ...second, metadata: {} }]) })
+    renderApp(`${EVENTS}&selected=1,2`)
+    expect(await screen.findAllByText('Metadata')).toHaveLength(1)
+    expect(screen.getByText('Bright')).toBeInTheDocument()
+    expect(screen.getByText('{"speed":59.1}')).toBeInTheDocument()
+    expect(screen.getByText('true')).toBeInTheDocument()
+  })
+
   it('steps through events in the order of time', async () => {
     mockApi(answers)
     const { address } = renderApp(`${EVENTS}&selected=1`)

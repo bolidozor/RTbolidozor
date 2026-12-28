@@ -22,9 +22,10 @@ const observatories = PLACES.map(([latitude, longitude], i) => ({
 const events: MeteorEvent[] = Array.from({ length: 40 }, (_, i) => ({
   ...event(i + 1, new Date(Date.UTC(2026, 11, 14, 1, 0, (i * 397) % 3600)).toISOString(), stations[i % 7]),
   duration: ((i * 37) % 23) / 10,
+  metadata: { note: 'Checked by hand, a long echo with two parts', doppler: { speed_km_s: 59.1, method: 'chirp' } },
 }))
 const groups = [
-  { ...group('11111111-1111-4111-8111-111111111111', events.slice(0, 5)), gmn: [gmnMatch(events.slice(0, 5), { optical_lead: 0.12 })] },
+  { ...group('11111111-1111-4111-8111-111111111111', events.slice(0, 5)), gmn: [gmnMatch(events.slice(0, 5), { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true } },
   group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)),
   group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
 ]

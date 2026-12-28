@@ -48,6 +48,7 @@ urlpatterns = [
     path('api/v1/snapshots/<str:timestamp_str>/', views.SnapshotListAtTime.as_view()),
     path('api/v1/multiStationEvent/', views.MultiStationEventViewSet.as_view()),
     path('api/v1/events/', views.EventListView.as_view()),
+    path('api/v1/metadata/<str:kind>/<str:identifier>/', views.MetadataView.as_view()),
     path('api/v1/fits/', views.fits_proxy),
     path('api/v1/timeStatistics/', views.TimeStatisticsList.as_view()),
     path('api/v1/gmnMatch/', views.GmnMatchList.as_view()),

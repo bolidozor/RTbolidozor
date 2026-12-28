@@ -93,7 +93,8 @@ def fix_old_snapshots(batch=200, pause=0.2, busy=lambda: False, wait=10, report=
         old = Snapshot.objects.filter(duration=OLD_DURATION, snap_file__isnull=False)
         if progress['before'] is not None:
             old = old.filter(pk__lt=progress['before'])
-        snapshots = list(old.select_related('snap_file', 'station').order_by('-pk')[:batch])
+        snapshots = list(
+            old.select_related('snap_file', 'station').defer('metadata', 'station__metadata').order_by('-pk')[:batch])
         if not snapshots:
             progress['done'] = True
             row.save()
