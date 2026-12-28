@@ -70,6 +70,11 @@ def daterange(start_date, end_date):
         yield end_date - timedelta(n)
     
 
+def index_order(path):
+    """meta.csv az po FITS souborech, na ktere odkazuje; podle cesty by data/ slo pred meteors/."""
+    return path.endswith('.csv'), path
+
+
 def generate_date_regex(year, month, day_start, day_end):
     """Vytvoří regex na základě roku, měsíce a rozsahu dnů."""
     day_range = f"[{day_start:02}-{day_end:02}]"
@@ -112,8 +117,7 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                 new_ofiles = []
                 new_osnaps = []
                 newest_snapshot = None
-                # Serazeno, aby se _met.fits zpracovaly drive nez meta.csv, ktere na ne odkazuje
-                for file in sorted(glob2.iglob(search_path)):
+                for file in sorted(glob2.iglob(search_path), key=index_order):
                     try:
                         print(file)
                         name = file.split('/')[-1]
