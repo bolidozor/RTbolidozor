@@ -108,7 +108,8 @@ services:
       - internal_net
 
   nginx:
-    image: nginx:latest
+    # Not nginx:latest, which is the base of this image: every build would add a layer to the previous one
+    image: bolidozor-nginx
     container_name: bolidozor-nginx
     logging: *logging
     restart: unless-stopped
