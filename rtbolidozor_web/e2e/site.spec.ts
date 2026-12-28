@@ -140,10 +140,12 @@ test('a meteor seen by cameras shows how the stations heard it', async ({ page, 
   const lines = page.locator('.leaflet-overlay-pane path')
   const before = await lines.count()
   // The middle of the first path; its own box also covers places next to it
-  const middle = await page.locator('.track-target').first().evaluate((path: SVGPathElement) => {
-    const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!)
-    return { x, y }
-  })
+  const findMiddle = () =>
+    page.locator('.track-target').first().evaluate((path: SVGPathElement) => {
+      const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!)
+      return { x, y }
+    })
+  let middle = await findMiddle()
   if (hasTouch) await page.touchscreen.tap(middle.x, middle.y)
   else {
     await page.mouse.move(middle.x, middle.y)
@@ -156,14 +158,26 @@ test('a meteor seen by cameras shows how the stations heard it', async ({ page, 
   const meteor = page.getByRole('region', { name: 'Selected meteor' })
   await expect(meteor.getByRole('list', { name: 'Heard by' }).getByRole('listitem')).toHaveCount(5)
   await expect(lines).toHaveCount(before + 7)
-  await page.waitForTimeout(400)
+  await page.waitForTimeout(600)
+  // A phone moves the lines above the panel
+  middle = await findMiddle()
+  if (hasTouch) expect(middle.y).toBeLessThan((await page.locator('.seen').boundingBox())!.y)
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/path-${test.info().project.name}.png` })
   await meteor.getByRole('button', { name: 'Close' }).click()
   await expect(meteor).toHaveCount(0)
   if (hasTouch) await page.touchscreen.tap(middle.x, middle.y)
   else await page.mouse.click(middle.x, middle.y)
+  await expect(meteor.getByRole('img', { name: /^Rating 4.3/ })).toBeVisible()
+  await expect(meteor.getByRole('img', { name: /^Detection by/ })).toHaveCount(5)
+  const picture = meteor.getByRole('button', { name: /^Detection by/ }).first()
+  const { width } = (await picture.boundingBox())!
+  await picture.click()
+  expect((await picture.boundingBox())!.width).toBeGreaterThan(width * 2)
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/large-${test.info().project.name}.png` })
   await meteor.getByRole('link', { name: 'Details' }).click()
   await expect(page).toHaveURL(/\/multibolid\/11111111/)
+  await page.goBack()
+  await expect(meteor).toBeVisible()
 })
 
 test('picks an event in the timeline, steps to the next one and survives a reload', async ({ page }) => {

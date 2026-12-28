@@ -569,4 +569,24 @@ describe('map', () => {
     expect(await panel.findByText(/before June 2026 have not been matched/)).toBeInTheDocument()
     expect(requests.at(-1)).toContain('from=2026-01-31')
   })
+
+  it('shows recordings and the rating of the selected meteor, also when the pictures are missing', async () => {
+    vi.stubGlobal('WebSocket', class { close() {} })
+    const heard = [event(1, '2026-12-20T21:22:41Z'), { ...event(2, '2026-12-20T21:22:41Z', station('BBB-R1')), met_file: null }]
+    const match = gmnMatch(heard, { multibolid: 'abc' })
+    const answers = { '/api/v1/observatories/': [], '/api/v1/gmnMatch/': page([match]) }
+    const address = `/map?meteor=${match.trajectory.identifier}`
+    mockApi({ ...answers, '/api/v1/multiStationEvent/?id=abc': page([{ ...group('abc', heard), rating: rating() }]) })
+    const { unmount } = renderApp(address)
+    const panel = within(await screen.findByRole('region', { name: 'Selected meteor' }))
+    expect(await panel.findByRole('img', { name: 'Rating 3.5 of 5 stars' })).toBeInTheDocument()
+    expect(panel.getByRole('img', { name: 'Detection by AAA-R1' })).toBeInTheDocument()
+    expect(panel.getByText('No picture')).toBeInTheDocument()
+    unmount()
+
+    mockApi({ ...answers, '/api/v1/multiStationEvent/': new Error() })
+    renderApp(address)
+    expect(await screen.findByText('The pictures could not be loaded.')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Heard by' })).toHaveTextContent('BBB-R1')
+  })
 })

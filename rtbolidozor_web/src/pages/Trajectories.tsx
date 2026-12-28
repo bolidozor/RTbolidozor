@@ -1,10 +1,14 @@
+import { latLngBounds } from 'leaflet'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { CircleMarker, Pane, Polyline, useMap, useMapEvents } from 'react-leaflet'
 import type { GmnMatch, Observatory } from '../lib/api'
-import { OTHER_COLOR, PATH_COLOR, placeAt, sites, stationColors } from '../lib/meteor'
+import { extent, GRAVES, OTHER_COLOR, PATH_COLOR, placeAt, sites, stationColors } from '../lib/meteor'
 import { MeteorLines } from './MeteorLines'
 
 const PANE = 'trajectories'
+// Height of the panel with the selected meteor, and the least height left for the map
+const PANEL = 350
+const LEAST = 150
 
 interface TrackProps {
   match: GmnMatch
@@ -63,6 +67,20 @@ export default memo(function Trajectories({ matches, observatories, selected, on
     const pane = map.getPane(PANE)
     if (pane) pane.style.opacity = active ? '0.35' : ''
   }, [map, active])
+
+  // On a phone the panel would cover the lines, so the map moves them above it
+  const chosen = find(selected)
+  useEffect(() => {
+    const { x, y } = map.getSize()
+    if (!chosen || !x || x >= 700) return
+    const { trajectory, recordings } = chosen
+    const places = sites(recordings.map(({ station }) => station), observatories).map(({ place }) => place)
+    const ends = extent(trajectory).map((km) => placeAt(trajectory, km))
+    map.fitBounds(latLngBounds([GRAVES, ...ends, ...places]), {
+      paddingTopLeft: [24, 24],
+      paddingBottomRight: [24, Math.max(0, Math.min(PANEL, y - LEAST))],
+    })
+  }, [map, chosen, observatories])
 
   return (
     <>

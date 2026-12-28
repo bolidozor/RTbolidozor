@@ -1,6 +1,6 @@
 import { divIcon } from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet'
 import { Link, useSearchParams } from 'react-router'
 import { getAllPages, gmnMatchesUrl, observatoriesUrl, type GmnMatch, type Observatory } from '../lib/api'
@@ -86,7 +86,21 @@ export default function MapPage() {
   const period = readPeriod(params.get('from'), params.get('to'))
   const seen = useJson<GmnMatch[]>(gmnMatchesUrl(period.from, period.to), 0, getAllPages)
   const matches = seen.loading ? null : seen.data
-  const [selected, setSelected] = useState<string | null>(null)
+  // In the address, so that the meteor is still selected after coming back from its page
+  const selected = params.get('meteor')
+  const select = useCallback(
+    (identifier: string | null) =>
+      setParams(
+        (previous) => {
+          const next = new URLSearchParams(previous)
+          if (identifier) next.set('meteor', identifier)
+          else next.delete('meteor')
+          return next
+        },
+        { replace: true },
+      ),
+    [setParams],
+  )
   const meteor = matches?.find(({ trajectory }) => trajectory.identifier === selected)
   const small = window.innerWidth < 700
   const showPeriod = ({ from, to }: Period) => setParams({ from, to }, { replace: true })
@@ -126,7 +140,7 @@ export default function MapPage() {
         {seen.error ? (
           <Notice error>{seen.error}</Notice>
         ) : meteor ? (
-          <SelectedMeteor match={meteor} onClose={() => setSelected(null)} />
+          <SelectedMeteor key={meteor.trajectory.identifier} match={meteor} onClose={() => select(null)} />
         ) : (
           <p role="status">
             {!matches ? (
@@ -163,7 +177,7 @@ export default function MapPage() {
         />
         <Graves />
         {matches && observatories && (
-          <Trajectories matches={matches} observatories={observatories} selected={selected} onSelect={setSelected} />
+          <Trajectories matches={matches} observatories={observatories} selected={selected} onSelect={select} />
         )}
         {observatories?.map((observatory) => (
           <Marker
