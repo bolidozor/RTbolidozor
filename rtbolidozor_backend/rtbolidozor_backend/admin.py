@@ -1,6 +1,8 @@
+from datetime import datetime, timezone
+
 from django.contrib import admin
 from django.contrib import messages
-from .models import Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats
+from .models import Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, RecordingTime, TimeStatistics
 
 from import_export.admin import ExportMixin, ImportExportModelAdmin
 from import_export import resources
@@ -79,7 +81,6 @@ class StationAdmin(ExportMixin, admin.ModelAdmin):
 admin.site.register(BolidozorUser)
 
 admin.site.register(Event)
-admin.site.register(MultiStationEvent)
 admin.site.register(Snapshot)
 #admin.site.register(EventMetadata)
 
@@ -96,3 +97,41 @@ class CachedStatsAdmin(admin.ModelAdmin):
         from .tasks import generate_statistics
         result = generate_statistics()
         self.message_user(request, result, messages.SUCCESS)
+
+
+@admin.register(MultiStationEvent)
+class MultiStationEventAdmin(admin.ModelAdmin):
+    list_display = ('timestamp', 'status', 'created_at', 'changed_at')
+    list_filter = ('status',)
+    ordering = ('-timestamp',)
+    raw_id_fields = ('events', 'replaced_by')
+
+
+@admin.register(TimeStatistics)
+class TimeStatisticsAdmin(admin.ModelAdmin):
+    list_display = ('station', 'hour', 'sample_offset', 'drift', 'system_offset', 'system_scatter',
+                    'marks', 'marks_rejected', 'marks_on_utc', 'recordings', 'recordings_gps')
+    list_filter = ('station', 'marks_on_utc')
+    ordering = ('-hour', 'station')
+
+
+@admin.register(ClockSegment)
+class ClockSegmentAdmin(admin.ModelAdmin):
+    list_display = ('station', 'start', 'end', 'mark_phase', 'last_correction', 'system_offset')
+    list_filter = ('station',)
+    ordering = ('-start_ms',)
+
+    def start(self, obj):
+        return datetime.fromtimestamp(obj.start_ms / 1000, timezone.utc)
+
+    def end(self, obj):
+        return datetime.fromtimestamp(obj.end_ms / 1000, timezone.utc)
+
+
+@admin.register(RecordingTime)
+class RecordingTimeAdmin(admin.ModelAdmin):
+    list_display = ('name', 'correction', 'error', 'source', 'final', 'lo_disturbed')
+    list_filter = ('source', 'final', 'station')
+    search_fields = ('name',)
+    ordering = ('-start_ms',)
+    raw_id_fields = ('segment',)

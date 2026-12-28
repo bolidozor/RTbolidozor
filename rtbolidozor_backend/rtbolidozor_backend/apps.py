@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from django.apps import AppConfig
 
 
@@ -43,6 +45,28 @@ class RtbolidozorBackendConfig(AppConfig):
                     repeats=-1,
                 )
                 print("Scheduled: updateStationStatus (kazdych 15 minut)")
+
+            now = datetime.now(timezone.utc)
+            # django-q jinak ukonci kazdou ulohu po Q_CLUSTER['timeout']
+            if not Schedule.objects.filter(func='rtbolidozor_backend.tasks.calibrate_time').exists():
+                Schedule.objects.create(
+                    func='rtbolidozor_backend.tasks.calibrate_time',
+                    kwargs='{"q_options": {"timeout": 2400}}',
+                    schedule_type=Schedule.HOURLY,
+                    next_run=now.replace(minute=30, second=0, microsecond=0) + timedelta(hours=now.minute >= 30),
+                    repeats=-1,
+                )
+                print("Scheduled: calibrate_time (kazdou hodinu v :30, predchozi hodina)")
+
+            if not Schedule.objects.filter(func='rtbolidozor_backend.tasks.check_time_calibration').exists():
+                Schedule.objects.create(
+                    func='rtbolidozor_backend.tasks.check_time_calibration',
+                    kwargs='{"q_options": {"timeout": 3500}}',
+                    schedule_type=Schedule.DAILY,
+                    next_run=now.replace(hour=2, minute=50, second=0, microsecond=0) + timedelta(days=1),
+                    repeats=-1,
+                )
+                print("Scheduled: check_time_calibration (kazdou noc, vcerejsi den)")
 
         except Exception as e:
             print(f"Chyba pri registraci scheduled tasku: {e}")

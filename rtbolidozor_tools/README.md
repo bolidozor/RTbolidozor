@@ -9,8 +9,10 @@ Následující tasky běží automaticky přes django-Q worker (`bolidozor-worke
 | Task | Interval | Popis |
 |------|----------|-------|
 | `tasks.file_index` | každých 15 min | Indexace nových souborů ze /storage do DB (posledních 2 hodiny) |
-| `tasks.run_meteor_clusterer` | každých 15 min | Hledání multibolid shluků za posledních 30 dní |
+| `tasks.run_meteor_clusterer` | každých 15 min | Předběžné multibolidy z událostí, které ještě nemají přesný čas |
 | `tasks.updateStationStatus` | každých 15 min | Aktualizace stavu stanic (viz níže) |
+| `tasks.calibrate_time` | každou hodinu v :30 | Kalibrace času předchozí hodiny podle GPS značek (viz níže) |
+| `tasks.check_time_calibration` | každou noc | Výpočet celého včerejšího dne znovu a oprava rozdílů |
 | `tasks.generate_statistics` | každou hodinu | Předgenerování statistik do cache |
 | `tasks.weekly_reindex_and_backfill` | týdně | file_index + backfill parametrů za poslední měsíc |
 
@@ -35,6 +37,54 @@ Ruční spuštění:
 ```bash
 docker exec bolidozor-worker python3 manage.py shell -c \
   "from rtbolidozor_backend.tasks import updateStationStatus; print(updateStationStatus())"
+```
+
+### Kalibrace času
+
+`UTC(n) = start_ms / 1000 + correction + n / sample_rate`, kde `start_ms` je čas z názvu souboru.
+Opravy jsou v tabulce `RecordingTime`, události mají opravený začátek záznamu v `corrected_start_time`.
+Původní `obs_start_time` se nemění.
+
+| `time_source` | Význam |
+|------|-------------|
+| `gps` | GPS značka je přímo v záznamu |
+| `gps_interp` | dopočteno mezi značkami v okolních záznamech |
+| `ntp` | jen ze systémového času stanice, chyba asi 0,1 s |
+| `estimate` | rychlý odhad při indexaci, nahradí ho hodinová kalibrace |
+| `none` | čas se nepodařilo opravit |
+
+Práh značky (`mark_threshold`) a prodleva zápisu (`write_delay`) se nastavují u stanice v adminu.
+Odchylky obou hodin od GPS po hodinách: `/api/v1/timeStatistics/?station=ZEBRAK-R5&from=...&to=...`.
+Události z posledních 31 dní bez opravy si hodinová úloha dopočítá sama.
+
+Přepočet jednoho dne:
+
+```bash
+docker exec bolidozor-worker python3 manage.py shell -c \
+  "from datetime import datetime, timezone; from rtbolidozor_backend.tasks import check_time_calibration as c; print(c(datetime(2026, 8, 12, tzinfo=timezone.utc)))"
+```
+
+### Multibolidy
+
+Multibolid jsou aspoň tři stanice, jejichž záznamy začaly do 2 s od sebe, a aspoň jeden je delší než 3 s.
+Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené období přepočítá a adresy zůstávají.
+
+| Stav | Význam |
+|------|-------------|
+| `preliminary` | některý záznam má jen rychlý odhad času, nebo multibolid vznikl před zavedením kalibrace |
+| `precise` | všechny záznamy prošly kalibrací |
+| `cancelled` | po opravě času nezbyly tři stanice, nebo se spojil s jiným (`replaced_by`) |
+
+Noční kontrola ukládá odhad počtu náhodných shod do `CachedStats` pod klíč `multibolid_chance`.
+
+### Oprava začátků starých snímků
+
+Snímky zaindexované dříve mají jako začátek uložený čas zápisu souboru. Jednorázová oprava čte hlavičky
+od nejnovějších snímků, jde přerušit a pustit znovu:
+
+```bash
+docker exec bolidozor-worker python3 manage.py shell -c \
+  "from rtbolidozor_backend.snapshot_times import fix_old_snapshots; print(fix_old_snapshots(pause=0.5))"
 ```
 
 ### Stav django-Q
@@ -82,6 +132,7 @@ tail -f /tmp/reindex.log
 ```
 
 Stejné parametry jako reindex_history.sh. Spouštět až po dokončení indexace.
+Každý den se nejdřív zkalibruje čas, multibolidy se hledají podle opravených časů.
 
 Příklady:
 ```bash
@@ -95,7 +146,6 @@ Příklady:
 
 | Soubor | Popis |
 |--------|-------|
-| `find_multibolid.py` | Vstupní bod pro MeteorClusterer (výchozí rozsah 30 dní) |
 | `index_bh.py` | Jednorázová indexace pevně daného rozsahu |
 | `file_structure_to_db.py` | Import struktury souborů do DB |
 | `all_stations_to_retaired.py` | Přesun všech stanic do stavu retired |

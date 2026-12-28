@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { MeteorEvent } from '../src/lib/api'
-import { event, group, observatory, page as pageOf, snapshot, station, stationSnapshots, stats } from '../src/test/data'
+import { event, group, observatory, page as pageOf, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
 
 const NAMES = ['OBSUPICE-R6', 'OBSUPICE-R7', 'SVAKOV-R12', 'ZEBRAK-R4', 'NACHODSKO-R5', 'VALMEZ-R1', 'uFLU-R1']
 const PLACES = [
@@ -55,6 +55,17 @@ export async function mockBackend(page: Page) {
     const name = url.pathname.split('/')[3]
     const answers: Record<string, () => unknown> = {
       stats: () => ({ ...stats, station_totals: stations.map((s, i) => ({ station: s.identifier, name: s.name, count: 9000 - i * 1100 })) }),
+      timeStatistics: () =>
+        url.searchParams.has('station')
+          ? Array.from({ length: 160 }, (_, i) =>
+              timeStatistics(new Date(Date.now() - (168 - i) * 3_600_000).toISOString(), {
+                sample_offset: i < 100 ? 3.9 + i * 0.004 : 0.1 + i * 0.004,
+                system_offset: i > 60 && i < 70 ? null : 0.02 * Math.sin(i / 9),
+              }),
+            )
+          : stations.map((s, i) =>
+              timeStatistics('2026-12-14T01:00:00Z', { station: s.identifier, marks_on_utc: i !== 3, marks_rejected: i % 3 }),
+            ),
       observatories: () => observatories,
       events: () => pageOf(events),
       multiStationEvent: () => pageOf(groups, { next: 'more' }),

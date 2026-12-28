@@ -69,6 +69,8 @@ class Station(models.Model):
     observatory = models.ForeignKey(Observatory, on_delete=models.CASCADE, related_name='stations')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     last_active = models.DateTimeField(default=datetime(2000, 1, 1, 0, 0, 0))
+    mark_threshold = models.FloatField(default=3.0, help_text="Minimum score of a GPS mark; noisy stations need less")
+    write_delay = models.FloatField(default=0.89, help_text="Delay between the end of a snapshot and its DATE, in seconds")
 
     def __str__(self):
         return f"Station {self.identifier} - {self.name}"
@@ -125,6 +127,15 @@ class File(UUIDMixin):
 #         ]
 
 
+TIME_SOURCES = [
+    ('gps', 'GPS mark in the recording'),
+    ('gps_interp', 'Interpolated between GPS marks'),
+    ('ntp', 'System (NTP) time'),
+    ('estimate', 'Quick estimate, not calibrated yet'),
+    ('none', 'Could not be corrected'),
+]
+
+
 class Snapshot(models.Model):
     id = models.BigAutoField(primary_key=True, auto_created=True, unique=True)
     snap_file = models.OneToOneField(File, on_delete=models.CASCADE, related_name='snapshots', null=True, blank=True, unique=True)
@@ -144,7 +155,9 @@ class Event(models.Model):
     magnitude = models.FloatField(null=True)
     duration = models.FloatField(null=True, help_text="Duration of the event in seconds")
     corrected_time_flag = models.BooleanField(null=True, default=False, help_text="Flag indicating if the time is corrected")
-    corrected_start_time = models.DateTimeField(null=True, help_text="Corrected start time of the event")
+    corrected_start_time = models.DateTimeField(null=True, db_index=True, help_text="Corrected start time of the event")
+    time_source = models.CharField(max_length=12, choices=TIME_SOURCES, null=True, blank=True, db_index=True, help_text="Where the corrected time comes from; empty until the first attempt")
+    time_error = models.FloatField(null=True, blank=True, help_text="Estimated error of the corrected time in seconds")
 #TODO: pridat noise 
 
     def __str__(self):
@@ -154,6 +167,96 @@ class Event(models.Model):
     #     constraints = [
     #         models.UniqueConstraint(fields=['obs_start_time', 'station'], name='unique_event')
     #     ]
+
+class ClockReading(models.Model):
+    """Sample time and system time of one snapshot. Kept only for a limited time."""
+    id = models.BigAutoField(primary_key=True)
+    station = models.ForeignKey('Station', on_delete=models.CASCADE, related_name='clock_readings')
+    start_ms = models.BigIntegerField(help_text="CRVAL2, sample time of the first row in ms")
+    rows = models.IntegerField(help_text="Number of FFT rows (NAXIS2)")
+    written = models.BigIntegerField(help_text="DATE, system time of writing in whole seconds")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['station', 'start_ms'], name='unique_clock_reading')]
+
+
+class ClockSegment(models.Model):
+    """Time between two restarts of the radio-observer. A correction never crosses its border."""
+    id = models.BigAutoField(primary_key=True)
+    station = models.ForeignKey('Station', on_delete=models.CASCADE, related_name='clock_segments')
+    start_ms = models.BigIntegerField(help_text="Sample time of the first snapshot in ms")
+    end_ms = models.BigIntegerField(help_text="Sample time of the last known snapshot in ms")
+    mark_phase = models.FloatField(default=0, help_text="Position of the marks against whole 10 s UTC in seconds; 0 when they are aligned")
+    last_mark = models.FloatField(null=True, blank=True, help_text="Sample time of the last good mark, unix seconds")
+    last_correction = models.FloatField(null=True, blank=True, help_text="UTC minus sample time at the last good mark, in seconds")
+    drift = models.FloatField(default=0, help_text="Change of the correction in seconds per second")
+    system_offset = models.FloatField(null=True, blank=True, help_text="System time minus GPS time in seconds")
+    system_scatter = models.FloatField(null=True, blank=True, help_text="Scatter of the system time in seconds")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['station', 'start_ms'], name='unique_clock_segment')]
+
+    def __str__(self):
+        return f"{self.station_id} from {self.start_ms}"
+
+
+class RecordingTime(models.Model):
+    """Time calibration of one recording: UTC(n) = start_ms / 1000 + correction + n / sample_rate."""
+    name = models.CharField(max_length=200, primary_key=True, help_text="File name without _raws.fits or _met.fits")
+    station = models.ForeignKey('Station', on_delete=models.CASCADE, related_name='recording_times')
+    segment = models.ForeignKey(ClockSegment, on_delete=models.SET_NULL, null=True, blank=True, related_name='recordings')
+    start_ms = models.BigIntegerField(help_text="Sample time from the file name in ms")
+    samples = models.IntegerField(default=0, help_text="Number of I/Q samples; 0 without raws.fits")
+    marks_read = models.BooleanField(default=False)
+    correction = models.FloatField(null=True, blank=True)
+    sample_rate = models.FloatField(null=True, blank=True)
+    error = models.FloatField(null=True, blank=True, help_text="95 % error in seconds, empty when unknown")
+    source = models.CharField(max_length=12, choices=TIME_SOURCES, default='none')
+    final = models.BooleanField(default=False, help_text="False until a later GPS mark is known")
+    lo_disturbed = models.BooleanField(default=False, help_text="Local oscillator was unstable")
+    algorithm = models.PositiveSmallIntegerField(default=1)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['station', 'start_ms'])]
+
+    def __str__(self):
+        return self.name
+
+
+class TimeMark(models.Model):
+    """One GPS mark found in a recording."""
+    id = models.BigAutoField(primary_key=True)
+    recording = models.ForeignKey(RecordingTime, on_delete=models.CASCADE, related_name='marks')
+    sample = models.FloatField(help_text="Position of the rising edge in samples")
+    utc = models.FloatField(help_text="Time of the mark, unix seconds")
+    score = models.FloatField()
+    correction = models.FloatField(null=True, help_text="UTC minus sample time in seconds")
+    rejected = models.BooleanField(default=False)
+    lo_disturbed = models.BooleanField(default=False)
+
+
+class TimeStatistics(models.Model):
+    """Offsets of both clocks of a station from the GPS marks in one hour (clock minus GPS, seconds)."""
+    id = models.BigAutoField(primary_key=True)
+    station = models.ForeignKey('Station', on_delete=models.CASCADE, related_name='time_statistics')
+    hour = models.DateTimeField(db_index=True)
+    sample_offset = models.FloatField(null=True, help_text="Sample time minus GPS")
+    sample_scatter = models.FloatField(null=True, help_text="95 % deviation of a mark from its neighbours")
+    drift = models.FloatField(null=True, help_text="Drift of the sample clock in ppm")
+    system_offset = models.FloatField(null=True, help_text="System (NTP) time minus GPS")
+    system_scatter = models.FloatField(null=True, help_text="Scatter of the system time")
+    marks = models.IntegerField(default=0)
+    marks_rejected = models.IntegerField(default=0)
+    marks_on_utc = models.BooleanField(default=True)
+    recordings = models.IntegerField(default=0)
+    recordings_gps = models.IntegerField(default=0, help_text="Recordings with a time from GPS marks")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['station', 'hour'], name='unique_time_statistics')]
+        verbose_name_plural = 'Time statistics'
+
 
 class CachedStats(models.Model):
     key = models.CharField(max_length=64, unique=True, default='main')
@@ -168,8 +271,18 @@ class CachedStats(models.Model):
 
 
 class MultiStationEvent(UUIDMixin):
-    timestamp = models.DateTimeField()
+    STATUS_CHOICES = [
+        ('preliminary', 'Preliminary'),
+        ('precise', 'Precise'),
+        ('cancelled', 'Cancelled'),
+    ]
+
+    timestamp = models.DateTimeField(help_text="Mean start of the recordings")
     events = models.ManyToManyField('Event', related_name='other_stations')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='preliminary', db_index=True)
+    replaced_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replaces', help_text="The multi-station event this one was merged into")
+    created_at = models.DateTimeField(auto_now_add=True, null=True)
+    changed_at = models.DateTimeField(null=True, blank=True, db_index=True, help_text="Last change of the recordings, times or status")
 
     def __str__(self):
         return f"MultiStationEvent at {self.timestamp}"
@@ -179,6 +292,6 @@ def update_timestamp(sender, instance, action, **kwargs):
     if action in ['post_add', 'post_remove', 'post_clear']:
         events = instance.events.all()
         if events.exists():
-            avg_timestamp = sum(event.obs_start_time.timestamp() for event in events) / events.count()
+            avg_timestamp = sum((event.corrected_start_time or event.obs_start_time).timestamp() for event in events) / events.count()
             instance.timestamp = make_aware(datetime.fromtimestamp(avg_timestamp))
             instance.save()

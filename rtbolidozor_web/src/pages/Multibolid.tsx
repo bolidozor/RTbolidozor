@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { previewUrl, type MultiStationEvent, type Page } from '../lib/api'
-import { formatClock, formatDate, parseUtc, toSeconds } from '../lib/time'
-import { eventsLink } from '../lib/timeline'
+import { formatClock, formatDate, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
+import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import './Multibolid.css'
 import { Icon, Notice, PageHead } from './ui'
@@ -17,8 +17,17 @@ function Group({ group }: { group: MultiStationEvent }) {
         <div>
           <h2 className="numeric">{formatClock(timestamp)} UTC</h2>
           <p className="muted">
-            {formatDate(timestamp)}, {events.length} station{events.length === 1 ? '' : 's'}
+            {formatDate(timestamp)}, {events.length} station{events.length === 1 ? '' : 's'}{' '}
+            {group.status === 'preliminary' && (
+              <span className="status warning" title="The times are not calibrated yet, stations may change">
+                preliminary
+              </span>
+            )}
+            {group.status === 'cancelled' && <span className="status bad">cancelled</span>}
           </p>
+          {group.status === 'cancelled' && (
+            <p>After the time calibration, fewer than three stations heard this at the same moment.</p>
+          )}
         </div>
         <div className="actions">
           <Link to={`/multibolid?id=${group.id}`} className="button" aria-label="Permalink" title="Permalink">
@@ -62,6 +71,7 @@ function Group({ group }: { group: MultiStationEvent }) {
             <tr>
               <th>Station</th>
               <th>Start (UTC)</th>
+              <th>Time from</th>
               <th>Length</th>
               <th>FITS</th>
             </tr>
@@ -70,7 +80,12 @@ function Group({ group }: { group: MultiStationEvent }) {
             {events.map((event) => (
               <tr key={event.id}>
                 <td>{event.station.identifier}</td>
-                <td className="numeric">{formatClock(event.obs_start_time)}</td>
+                <td className="numeric">
+                  {event.corrected_start_time
+                    ? formatPreciseClock(event.corrected_start_time)
+                    : formatClock(event.obs_start_time)}
+                </td>
+                <td>{timeSource(event)}</td>
                 <td className="numeric">{event.duration !== null ? `${event.duration.toFixed(3)} s` : '—'}</td>
                 <td>
                   {event.met_file && <a href={event.met_file.link}>met</a>}{' '}

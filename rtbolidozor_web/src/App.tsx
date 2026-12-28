@@ -7,6 +7,7 @@ import Home from './pages/Home'
 import NotFound from './pages/NotFound'
 import { Icon } from './pages/ui'
 
+const Clocks = lazy(() => import('./pages/Clocks'))
 const Events = lazy(() => import('./pages/Events'))
 const MapPage = lazy(() => import('./pages/Map'))
 const Multibolid = lazy(() => import('./pages/Multibolid'))
@@ -113,6 +114,7 @@ export default function App() {
             <Route path="/stats" element={<StatsPage />} />
             <Route path="/snapView" element={<Snap />} />
             <Route path="/stations" element={<Stations />} />
+            <Route path="/clocks" element={<Clocks />} />
             <Route path="/about" element={<About />} />
             <Route path="/contact" element={<Contact />} />
             <Route path="*" element={<NotFound />} />

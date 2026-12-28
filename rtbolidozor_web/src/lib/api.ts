@@ -26,6 +26,9 @@ export interface MeteorEvent {
   id: number
   obs_start_time: string
   corrected_start_time: string | null
+  time_source: 'gps' | 'gps_interp' | 'ntp' | 'estimate' | 'none' | null
+  /** 95 % error of the corrected time in seconds. */
+  time_error: number | null
   peak_frequency: number | null
   magnitude: number | null
   duration: number | null
@@ -37,6 +40,7 @@ export interface MeteorEvent {
 export interface MultiStationEvent {
   id: string
   timestamp: string
+  status: 'preliminary' | 'precise' | 'cancelled'
   events: MeteorEvent[]
 }
 
@@ -51,6 +55,23 @@ export interface Snapshot {
 export interface StationSnapshots {
   station_info: Station
   snapshots: Snapshot[]
+}
+
+/** Offsets of both clocks of a station from GPS in one hour, clock minus GPS in seconds. */
+export interface TimeStatistics {
+  station: string
+  hour: string
+  sample_offset: number | null
+  sample_scatter: number | null
+  /** Drift of the sample clock in ppm. */
+  drift: number | null
+  system_offset: number | null
+  system_scatter: number | null
+  marks: number
+  marks_rejected: number
+  marks_on_utc: boolean
+  recordings: number
+  recordings_gps: number
 }
 
 export interface Page<T> {
@@ -106,6 +127,12 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
 
 export const observatoriesUrl = '/api/v1/observatories/'
 export const statsUrl = '/api/v1/stats/'
+
+/** All hours of one station, or without a station the latest hour of each. */
+export function timeStatisticsUrl(station?: string, from?: Date, to?: Date): string {
+  if (!station || !from || !to) return '/api/v1/timeStatistics/'
+  return `/api/v1/timeStatistics/?${new URLSearchParams({ station, from: from.toISOString(), to: to.toISOString() })}`
+}
 
 export function eventsUrl(from: Date, to: Date): string {
   const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), page_size: '1000' })

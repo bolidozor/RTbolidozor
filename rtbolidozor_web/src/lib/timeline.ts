@@ -21,6 +21,19 @@ export function eventTime(event: MeteorEvent): Date {
   return new Date(event.corrected_start_time ?? event.obs_start_time)
 }
 
+const TIME_SOURCES = {
+  gps: 'GPS',
+  gps_interp: 'GPS',
+  ntp: 'NTP',
+  estimate: 'Estimate',
+  none: 'Not corrected',
+}
+
+/** Where the time of an event comes from. */
+export function timeSource({ time_source }: MeteorEvent): string {
+  return TIME_SOURCES[time_source ?? 'none']
+}
+
 /** Position of a time inside the window, in percent, kept within 0 and 100. */
 export function position(time: Date, { start, end }: TimeWindow): number {
   const pct = ((time.getTime() - start.getTime()) / (end.getTime() - start.getTime())) * 100
@@ -61,7 +74,7 @@ export function parseWindow(from: string | null, to: string | null): TimeWindow 
 
 /** Address of the event browser showing all detections of one multi-station event. */
 export function eventsLink(group: MultiStationEvent): string {
-  const times = group.events.map((event) => new Date(event.obs_start_time).getTime())
+  const times = group.events.map((event) => eventTime(event).getTime())
   const params = new URLSearchParams({
     from: toMinutes(new Date(Math.min(...times) - 5 * MINUTE)),
     to: toMinutes(new Date(Math.max(...times) + 5 * MINUTE)),

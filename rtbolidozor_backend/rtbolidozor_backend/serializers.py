@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Observatory, Station, BolidozorUser, Snapshot, File, MultiStationEvent, Event
+from .models import Observatory, Station, BolidozorUser, Snapshot, File, MultiStationEvent, Event, TimeStatistics
 
 
 
@@ -53,7 +53,7 @@ class EventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Event
-        fields = ['id', 'obs_start_time', 'corrected_start_time', 'peak_frequency', 'magnitude', 'duration', 'station', 'met_file', 'raw_file']
+        fields = ['id', 'obs_start_time', 'corrected_start_time', 'time_source', 'time_error', 'peak_frequency', 'magnitude', 'duration', 'station', 'met_file', 'raw_file']
 
 
 
@@ -62,4 +62,11 @@ class MultiStationEventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MultiStationEvent
-        fields = ['id', 'timestamp', 'events']
+        fields = ['id', 'timestamp', 'status', 'changed_at', 'events']
+
+
+class TimeStatisticsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TimeStatistics
+        fields = ['station', 'hour', 'sample_offset', 'sample_scatter', 'drift', 'system_offset', 'system_scatter',
+                  'marks', 'marks_rejected', 'marks_on_utc', 'recordings', 'recordings_gps']

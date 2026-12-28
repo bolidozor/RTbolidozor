@@ -33,6 +33,11 @@ export function formatClock(iso: string): string {
   return parseUtc(iso)?.toISOString().slice(11, 19) ?? '—'
 }
 
+/** "10:15:03.123", for times known better than to a second. */
+export function formatPreciseClock(iso: string): string {
+  return parseUtc(iso)?.toISOString().slice(11, 23) ?? '—'
+}
+
 export function formatAge(iso: string, now = Date.now()): string {
   const hours = Math.floor((now - new Date(iso).getTime()) / HOUR)
   if (hours < 1) return 'just now'

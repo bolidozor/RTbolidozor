@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { event, group, observatory, page, snapshot, station, stationSnapshots, stats } from '../test/data'
+import { event, group, observatory, page, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
 import { mockApi, renderApp } from '../test/render'
 
 // jsdom cannot draw SVG charts; the chart data has its own tests.
@@ -149,6 +149,27 @@ describe('multi-station events', () => {
   })
 })
 
+describe('state of a multi-station event', () => {
+  const calibrated = {
+    ...event(1, '2026-12-27T10:15:09Z'),
+    corrected_start_time: '2026-12-27T10:15:00.123456Z',
+    time_source: 'gps' as const,
+  }
+
+  it('shows corrected times and marks preliminary groups', async () => {
+    mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), status: 'preliminary' }]) })
+    renderApp('/multibolid')
+    expect(await screen.findByText('preliminary')).toBeInTheDocument()
+    expect(screen.getByRole('table', { hidden: true })).toHaveTextContent('10:15:00.123GPS')
+  })
+
+  it('explains a cancelled group', async () => {
+    mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), status: 'cancelled' }]) })
+    renderApp('/multibolid?id=abc')
+    expect(await screen.findByText(/fewer than three stations/)).toBeInTheDocument()
+  })
+})
+
 describe('snapshot viewer', () => {
   it('moves by a minute and keeps the time in the address', async () => {
     const requests = mockApi({
@@ -198,6 +219,35 @@ describe('statistics', () => {
     expect(screen.getByText('10')).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByLabelText('Station'), 'AAA-R1')
     expect(screen.getAllByTestId('chart')[0]).toHaveTextContent('AAA-R1')
+  })
+})
+
+describe('station clocks', () => {
+  it('shows the offsets of the station the visitor picks', async () => {
+    const hour = '2026-12-27T10:00:00Z'
+    const requests = mockApi({
+      '/api/v1/timeStatistics/': [
+        timeStatistics(hour),
+        timeStatistics(hour, { station: 'BBB-R1', sample_offset: null, marks_rejected: 2 }),
+      ],
+      '/api/v1/timeStatistics/?station=AAA-R1': [timeStatistics(hour)],
+      '/api/v1/timeStatistics/?station=BBB-R1': [
+        timeStatistics(hour, { station: 'BBB-R1', sample_offset: null, marks_on_utc: false }),
+      ],
+    })
+    const { address } = renderApp('/clocks')
+    expect(await screen.findByRole('row', { name: /AAA-R1 \+3\.922 s 1\.10 ppm −12 ms 40 55 of 55/ })).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /BBB-R1 —.*2 rejected/ })).toBeInTheDocument()
+    expect(await screen.findAllByTestId('chart')).toHaveLength(2)
+
+    await userEvent.click(screen.getByRole('link', { name: 'BBB-R1' }))
+    expect(address()).toBe('/clocks?station=BBB-R1')
+    expect(await screen.findByText('No GPS marks in this period.')).toBeInTheDocument()
+    expect(screen.getByText(/not on whole ten seconds UTC/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Day' }))
+    const params = new URL(requests.at(-1)!, 'http://x').searchParams
+    expect(Date.parse(params.get('to')!) - Date.parse(params.get('from')!)).toBe(24 * 3_600_000)
   })
 })
 

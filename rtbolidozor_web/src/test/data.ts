@@ -7,6 +7,7 @@ import type {
   Station,
   StationSnapshots,
   Stats,
+  TimeStatistics,
 } from '../lib/api'
 
 export function station(identifier: string, status = 'active'): Station {
@@ -34,6 +35,8 @@ export function event(id: number, time: string, at = station('AAA-R1')): MeteorE
     id,
     obs_start_time: time,
     corrected_start_time: null,
+    time_source: null,
+    time_error: null,
     peak_frequency: 26543.21,
     magnitude: 1.2345,
     duration: 0.5,
@@ -44,7 +47,7 @@ export function event(id: number, time: string, at = station('AAA-R1')): MeteorE
 }
 
 export function group(id: string, events: MeteorEvent[]): MultiStationEvent {
-  return { id, timestamp: events[0].obs_start_time, events }
+  return { id, timestamp: events[0].obs_start_time, status: 'precise', events }
 }
 
 export function page<T>(results: T[], more: Partial<{ count: number; next: string }> = {}) {
@@ -60,6 +63,24 @@ export function stationSnapshots(at: Station, snapshots: Snapshot[]): StationSna
 }
 
 const range = (length: number, value = (i: number) => i) => Array.from({ length }, (_, i) => value(i))
+
+export function timeStatistics(hour: string, values: Partial<TimeStatistics> = {}): TimeStatistics {
+  return {
+    station: 'AAA-R1',
+    hour,
+    sample_offset: 3.9217,
+    sample_scatter: 0.000003,
+    drift: 1.1,
+    system_offset: -0.012,
+    system_scatter: 0.02,
+    marks: 40,
+    marks_rejected: 0,
+    marks_on_utc: true,
+    recordings: 55,
+    recordings_gps: 55,
+    ...values,
+  }
+}
 
 export const stats: Stats = {
   generated_at: '2026-12-27T00:00:00+00:00',
