@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { GmnMatch } from '../lib/api'
+import type { GmnMatch, MultiStationEvent } from '../lib/api'
 import { formatDate } from '../lib/time'
 import {
   bestMeasurement, CAMERA_COLOR, cameraPieces, fittedLine, formatSlope, hasPreciseTime, METHOD_COLORS,
@@ -9,6 +9,7 @@ import { useJson } from '../lib/useJson'
 import HeadChart, { ExpectedHead } from './HeadChart'
 import DopplerPlot, { path, type Scale, type Zoom } from './DopplerPlot'
 import './Report.css'
+import Timing from './Timing'
 import { Notice } from './ui'
 
 const WHOLE: Zoom = [0, 1]
@@ -141,12 +142,13 @@ function Table({ report }: { report: MeteorReport }) {
 
 interface Props {
   url: string
+  group: MultiStationEvent
   colors: Record<string, string>
   names: Record<string, string>
   match?: GmnMatch
 }
 
-export default function Report({ url, colors, names, match }: Props) {
+export default function Report({ url, group, colors, names, match }: Props) {
   const { data: report, error } = useJson<MeteorReport>(url)
   const [hidden, setHidden] = useState<Layer[]>([])
   const [zoom, setZoom] = useState(WHOLE)
@@ -160,7 +162,13 @@ export default function Report({ url, colors, names, match }: Props) {
     return (
       <>
         <Notice error>The report could not be loaded: {error}</Notice>
-        {match && <ExpectedHead match={match} colors={colors} names={names} />}
+        {match ? (
+          <ExpectedHead group={group} match={match} colors={colors} names={names} />
+        ) : (
+          <div className="card">
+            <Timing group={group} report={null} colors={colors} heading="h2" />
+          </div>
+        )}
       </>
     )
   }
@@ -182,7 +190,7 @@ export default function Report({ url, colors, names, match }: Props) {
           ` The camera times are shifted by ${report.cameras.time_shift.toFixed(3).replace('-', '−')} s, the same for all stations.`}
       </p>
       {!heard && <p>No station recorded a measurable echo of the head.</p>}
-      <HeadChart report={report} match={match} colors={colors} names={names} />
+      <HeadChart group={group} report={report} match={match} colors={colors} names={names} />
       {heard && <Table report={report} />}
 
       <div className="layers" role="group" aria-label="Lines in the pictures">

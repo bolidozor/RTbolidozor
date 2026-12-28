@@ -33,6 +33,32 @@ def echo(rate, seconds, crossing, slope, level=.6, seed=1):
     return signal + head * scale * np.exp(-1j * np.pi * slope * (t - crossing) ** 2) + (t >= crossing) * 2 * scale
 
 
+class EchoExtentTest(SimpleTestCase):
+    def signal(self, seconds, pieces, level=.6):
+        t = np.arange(int(RATE * seconds)) / RATE
+        rng = np.random.default_rng(3)
+        heard = sum(((t >= a) & (t < b)).astype(float) for a, b in pieces)
+        return rng.normal(size=len(t)) + 1j * rng.normal(size=len(t)) + 2 * level * heard
+
+    def check(self, found, begin, end):
+        self.assertAlmostEqual(found[0], begin, delta=.05)
+        self.assertAlmostEqual(found[1], end, delta=.05)
+
+    def test_extent(self):
+        self.check(reports.echo_extent(self.signal(6, [(1.5, 2.7)])), 1.5, 2.7)
+        self.check(reports.echo_extent(self.signal(6, [(.9, 6)])), .9, 6)           # stopa pres vetsinu zaznamu
+        self.check(reports.echo_extent(self.signal(6, [(1.5, 2), (2.2, 3)])), 1.5, 3)
+        two = self.signal(6, [(1, 2), (4, 5)])
+        self.check(reports.echo_extent(two, crossing=1.02), 1, 2)
+        self.check(reports.echo_extent(two, crossing=4.02), 4, 5)
+        self.assertIsNone(reports.echo_extent(two, crossing=3))
+        self.assertIsNone(reports.echo_extent(self.signal(6, [])))
+        self.assertIsNone(reports.echo_extent(self.signal(.05, [])))
+
+    def test_direct_signal_is_not_an_echo(self):
+        self.assertIsNone(reports.echo_extent(self.signal(6, [(0, 6)])))
+
+
 class HeadEchoTest(SimpleTestCase):
     def test_all_methods_agree_with_the_real_slope(self):
         for slope in (5200, 8800, 13000):
@@ -103,6 +129,10 @@ class PackageTest(Storage, TestCase):
         multibolid = self.multibolid()
         address = '/api/v1/multiStationEvent/'
         self.assertIsNone(self.client.get(address, {'id': multibolid.pk}).json()['results'][0]['report'])
+        RecordingTime.objects.filter(station='CCC-R1').update(samples=0)       # bez raws.fits se delka nezna
+        found = self.client.get(address, {'id': multibolid.pk}).json()['results'][0]['recording_lengths']
+        self.assertEqual(found, {str(e.pk): 3 for e in multibolid.events.exclude(station='CCC-R1')})
+        RecordingTime.objects.filter(station='CCC-R1').update(samples=3 * 96000)
         self.assertTrue(reports.make(multibolid))
         self.assertFalse(reports.make(multibolid))      # nic se nezmenilo
 
@@ -111,6 +141,11 @@ class PackageTest(Storage, TestCase):
         self.assertIsNone(content['cameras'])
         first, second, silent = content['stations']
         self.assertIsNone(silent['head'])
+        self.assertIsNone(silent['echo'])
+        # Hlava zacina pred prusecikem a stopa trva do konce nahravky
+        self.assertLess(first['echo']['begin'], first['head']['methods']['iq']['crossing'] - .1)
+        self.assertAlmostEqual(first['echo']['end'], 2, delta=.06)
+        self.assertFalse(first['echo']['whole'])
         for station in (first, second):
             crossing = station['head']['methods']['iq']['crossing']
             self.assertAlmostEqual(crossing, self.CROSSINGS[station['station']] - 1, delta=.004)

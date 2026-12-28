@@ -1,4 +1,5 @@
 import type { GmnMatch, GmnTrajectory, MeteorEvent, MultiStationEvent, Observatory } from './api'
+import { bestMeasurement, type MeteorReport } from './report'
 import { eventTime } from './timeline'
 
 export type Place = [latitude: number, longitude: number]
@@ -79,21 +80,39 @@ export interface Bar {
   event: MeteorEvent
   /** Seconds from the start of the first recording. */
   start: number
+  /** Seconds of the whole recording, not only of the echo. Null when it is not known. */
+  length: number | null
+  /** Where the echo was found in the recording, on the same scale. Null when it was not measured. */
+  echo: { begin: number; end: number; whole: boolean } | null
   /** When the reflection should come according to the cameras, on the same scale. */
   reflection: number | null
+  /** When the measured shift of the head passed zero, on the same scale. */
+  crossing: number | null
 }
 
-/** Recordings on a common time scale, and the length of that scale in seconds. */
-export function recordingBars({ events, gmn }: MultiStationEvent): { bars: Bar[]; length: number } {
-  if (!events.length) return { bars: [], length: 1 }
+/** Recordings on a common time scale, which starts at `zero` (ms) and is `length` seconds long. */
+export function recordingBars(
+  { events, gmn, recording_lengths: lengths }: MultiStationEvent,
+  report: MeteorReport | null,
+): { bars: Bar[]; zero: number; length: number } {
   const zero = Math.min(...events.map((event) => eventTime(event).getTime()))
   const seconds = (time: number) => (time - zero) / 1000
-  const bars = events.map((event) => {
+  const bars = events.map((event): Bar => {
     const time = reflectionOf(event, gmn)?.reflection_time
-    return { event, start: seconds(eventTime(event).getTime()), reflection: time ? seconds(Date.parse(time)) : null }
+    const station = report?.stations.find((other) => other.event === event.id)
+    const measurement = station && bestMeasurement(station)
+    const shift = report ? seconds(Date.parse(report.zero)) : 0
+    return {
+      event,
+      start: seconds(eventTime(event).getTime()),
+      length: lengths?.[event.id] ?? null,
+      echo: station?.echo ? { ...station.echo, begin: shift + station.echo.begin, end: shift + station.echo.end } : null,
+      reflection: time ? seconds(Date.parse(time)) : null,
+      crossing: measurement ? shift + measurement.crossing : null,
+    }
   })
-  const ends = bars.map(({ event, start, reflection }) => Math.max(start + (event.duration ?? 0), reflection ?? 0))
-  return { bars, length: Math.max(...ends) || 1 }
+  const ends = bars.map((bar) => Math.max(bar.start + (bar.length ?? 0), bar.echo?.end ?? 0, bar.reflection ?? 0, bar.crossing ?? 0))
+  return { bars, zero, length: Math.max(...ends) || 1 }
 }
 
 export function reflectionOf(event: MeteorEvent, matches: GmnMatch[] | undefined) {

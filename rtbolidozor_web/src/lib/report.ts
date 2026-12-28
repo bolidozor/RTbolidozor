@@ -22,6 +22,8 @@ export interface ReportStation {
   event: number
   time_source: string | null
   time_error: number | null
+  /** The part of the recording with the echo. `whole` is false when it goes on after the searched part. Older reports lack it. */
+  echo?: { begin: number; end: number; whole: boolean } | null
   head: { strength: number; noise: number; methods: Partial<Record<Method, Measurement>> } | null
   cameras: {
     reflection: number

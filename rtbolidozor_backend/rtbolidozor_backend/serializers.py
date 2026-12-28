@@ -155,12 +155,17 @@ class MultiStationEventWithDopplerSerializer(MultiStationEventSerializer):
 class MultiStationEventDetailSerializer(MultiStationEventWithDopplerSerializer):
     """Jeden multibolid; jen u nej se na ulozisti hleda report."""
     report = serializers.SerializerMethodField(help_text="Address of report.json with the measurements, null until it is made")
+    recording_lengths = serializers.SerializerMethodField(
+        help_text="Seconds of the whole recording by event id, longer than the duration of the echo")
 
     class Meta(MultiStationEventWithDopplerSerializer.Meta):
-        fields = MultiStationEventWithDopplerSerializer.Meta.fields + ['report']
+        fields = MultiStationEventWithDopplerSerializer.Meta.fields + ['report', 'recording_lengths']
 
     def get_report(self, multibolid):
         return reports.link(multibolid)
+
+    def get_recording_lengths(self, multibolid) -> dict[str, float]:
+        return reports.lengths(multibolid.events.all())
 
 
 class TimeStatisticsSerializer(serializers.ModelSerializer):

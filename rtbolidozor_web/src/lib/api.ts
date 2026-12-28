@@ -52,6 +52,8 @@ export interface MultiStationEvent {
   gmn?: GmnMatch[]
   /** Address of the MeteorReport. Only when one event is asked for, null until it is made. */
   report?: string | null
+  /** Seconds of the whole recording by event, which is longer than the echo. Only when one event is asked for. */
+  recording_lengths?: Record<string, number>
   /** At how many stations the head echo was measured, null until the report is made. Only when asked for. */
   doppler_stations?: number | null
   /** Sent together with doppler_stations. */

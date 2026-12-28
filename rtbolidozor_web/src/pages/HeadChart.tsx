@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import type { GmnMatch } from '../lib/api'
+import type { GmnMatch, MultiStationEvent } from '../lib/api'
 import { OTHER_COLOR } from '../lib/meteor'
 import { cameraPieces, commonExtent, fittedLine, headLines, type HeadLine, type MeteorReport } from '../lib/report'
+import Timing from './Timing'
 import DopplerPlot, { path, type Scale, type Zoom } from './DopplerPlot'
 
 const WHOLE: Zoom = [0, 1]
@@ -43,6 +44,7 @@ function Measured({ line, color, scale }: { line: HeadLine; color: string; scale
 }
 
 interface Props {
+  group: MultiStationEvent
   report: MeteorReport | null
   match?: GmnMatch
   colors: Record<string, string>
@@ -53,13 +55,15 @@ interface Props {
 /**
  * The echo of the head at all stations on one time scale: what they measured and what
  * the camera path predicts, each station in its color. Works with only one of the two.
+ * The times of the recordings are beside it.
  */
-export default function HeadChart({ report, match, colors, names }: Props) {
+export default function HeadChart({ group, report, match, colors, names }: Props) {
   const [zoom, setZoom] = useState(WHOLE)
   const [hidden, setHidden] = useState<string[]>([])
   const { zero, lines } = headLines(report, match, names)
   const extent = commonExtent(lines)
-  if (!extent) return null
+  const timing = <Timing group={group} report={report} colors={colors} />
+  if (!extent) return timing
 
   const measured = lines.some((line) => line.measurement)
   const expected = lines.some((line) => line.curve.length)
@@ -80,41 +84,44 @@ export default function HeadChart({ report, match, colors, names }: Props) {
   const stations = lines.filter((line, i) => lines.findIndex((other) => other.station === line.station) === i)
 
   return (
-    <section>
-      <h3>Doppler shift at all stations</h3>
-      <p className="muted">
-        {measured && 'Solid lines with points are measured. '}
-        {expected && 'Dashed lines are expected from the camera path, dotted where the cameras did not see the meteor. '}
-        The shift passes zero when the meteor flies through the reflection point of the station. Times are in seconds from{' '}
-        {zero.slice(11, 19)} UTC.
-        {imprecise.length > 0 &&
-          ` Measured without GPS time, so possibly shifted: ${imprecise.map((line) => line.name).join(', ')} (hollow circle).`}
-      </p>
-      <DopplerPlot label="Doppler shift at all stations" extent={extent} height={360} zoom={zoom} onZoom={setZoom}>
-        {(scale) => (
-          <>
-            {shows('#expected') &&
-              visible.map((line) => <Expected key={line.event} line={line} color={color(line)} scale={scale} />)}
-            {shows('#measured') &&
-              visible.map((line) => <Measured key={line.event} line={line} color={color(line)} scale={scale} />)}
-          </>
-        )}
-      </DopplerPlot>
-      <div className="layers" role="group" aria-label="Lines in the chart">
-        {measured && expected && (
-          <>
-            {button('#measured', 'Measured')}
-            {button('#expected', 'Expected')}
-          </>
-        )}
-        {stations.map((line) => button(line.station, line.name, color(line)))}
-        {zoom !== WHOLE && (
-          <button type="button" onClick={() => setZoom(WHOLE)}>
-            Whole chart
-          </button>
-        )}
-      </div>
-    </section>
+    <div className="beside">
+      <section>
+        <h3>Doppler shift at all stations</h3>
+        <p className="muted">
+          {measured && 'Solid lines with points are measured. '}
+          {expected && 'Dashed lines are expected from the camera path, dotted where the cameras did not see the meteor. '}
+          The shift passes zero when the meteor flies through the reflection point of the station. Times are in seconds from{' '}
+          {zero.slice(11, 19)} UTC.
+          {imprecise.length > 0 &&
+            ` Measured without GPS time, so possibly shifted: ${imprecise.map((line) => line.name).join(', ')} (hollow circle).`}
+        </p>
+        <DopplerPlot label="Doppler shift at all stations" extent={extent} height={360} zoom={zoom} onZoom={setZoom}>
+          {(scale) => (
+            <>
+              {shows('#expected') &&
+                visible.map((line) => <Expected key={line.event} line={line} color={color(line)} scale={scale} />)}
+              {shows('#measured') &&
+                visible.map((line) => <Measured key={line.event} line={line} color={color(line)} scale={scale} />)}
+            </>
+          )}
+        </DopplerPlot>
+        <div className="layers" role="group" aria-label="Lines in the chart">
+          {measured && expected && (
+            <>
+              {button('#measured', 'Measured')}
+              {button('#expected', 'Expected')}
+            </>
+          )}
+          {stations.map((line) => button(line.station, line.name, color(line)))}
+          {zoom !== WHOLE && (
+            <button type="button" onClick={() => setZoom(WHOLE)}>
+              Whole chart
+            </button>
+          )}
+        </div>
+      </section>
+      {timing}
+    </div>
   )
 }
 

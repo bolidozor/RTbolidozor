@@ -408,6 +408,23 @@ describe('page of a multi-station event', () => {
     expect(await screen.findByRole('img', chart)).toBeInTheDocument()
   })
 
+  it('marks the measured zero crossing beside the one expected from the cameras', async () => {
+    const report = { ...meteorReport([a, b], true), zero: '2026-12-27T10:15:09+00:00' }
+    mockApi({
+      ...answer({ gmn: [gmnMatch([a, b])], report: REPORT_URL, recording_lengths: { 1: 11.5 } }),
+      [REPORT_URL]: report,
+    })
+    renderApp('/multibolid/abc')
+    const timing = (await screen.findByRole('heading', { name: 'Recording times' })).closest('section')!
+    expect(timing).toHaveTextContent('Zero crossing 10:15:09.600, +0.200 s from the cameras')
+    expect(timing.querySelectorAll('.track .passed')).toHaveLength(1)
+    expect(timing.querySelectorAll('.track .echo')).toHaveLength(1)
+    expect(timing.querySelectorAll('.track .reflection')).toHaveLength(2)
+    expect(timing).toHaveTextContent('the length is not known')
+    expect(timing.closest('.beside')).toContainElement(screen.getByRole('img', { name: 'Doppler shift at all stations' }))
+    expect(screen.getAllByText('Length of the recording')[0].parentElement).toHaveTextContent('11.5 s')
+  })
+
   it('keeps the page when the report cannot be loaded', async () => {
     mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: new Error('gone') })
     renderApp('/multibolid/abc')

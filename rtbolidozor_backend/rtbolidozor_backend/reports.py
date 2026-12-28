@@ -46,6 +46,10 @@ TRY_AGAIN = timedelta(days=1)               # za jak dlouho zkusit znovu balicek
 AFTER = .25                                 # [s] stopy za prusecikem s nosnou
 DECIBELS = 3.0, 25.0
 PICTURE_STEP = 36
+ECHO_OVER_NOISE = 4.0                       # kolikrat silnejsi nez sum je jeste ozvena
+ECHO_SMOOTH = .05                           # [s]
+ECHO_GAP = .3                               # [s] kratsi vypadek stopu nedeli
+ECHO_NOISE_AT = -2000.0                     # [Hz] pod nosnou hlava byva az po pruseciku a slaba
 
 
 def directory(multibolid):
@@ -163,6 +167,49 @@ def _onset(signal):
     return centers[above[0]] / RATE if len(above) else None
 
 
+def echo_extent(signal, crossing=None):
+    """(zacatek, konec) stopy u nosne [s] v useku signal, nebo None.
+
+    Sum se bere vedle nosne, protoze dlouha stopa muze zabrat vetsinu zaznamu. Plati usek
+    s prusecikem, bez zmerene hlavy ten nejsilnejsi; kratke mezery ho nedeli.
+    """
+    taper = np.hanning(64)
+    smooth = np.ones(int(ECHO_SMOOTH * RATE)) / int(ECHO_SMOOTH * RATE)
+    if len(signal) < 2 * len(smooth):
+        return None
+    turn = np.exp(-2j * np.pi * ECHO_NOISE_AT / RATE * np.arange(len(signal)))
+    carrier, beside = (np.convolve(abs(np.convolve(x, taper, 'same')) ** 2, smooth, 'same')
+                       for x in (signal, signal * turn))
+    # Kde je na nosne slyset i primy signal vysilace, musi ozvena vycnivat i nad nej
+    level = ECHO_OVER_NOISE * max(np.median(beside), np.percentile(carrier, 10))
+    above = np.flatnonzero(carrier > level)
+    if not len(above):
+        return None
+    pieces = np.split(above, np.flatnonzero(np.diff(above) > ECHO_GAP * RATE) + 1)
+    if crossing is None:
+        piece = max(pieces, key=lambda p: carrier[p].max())
+    else:
+        piece = min(pieces, key=lambda p: max(p[0] / RATE - crossing, crossing - p[-1] / RATE, 0))
+        if max(piece[0] / RATE - crossing, crossing - piece[-1] / RATE) > ECHO_GAP:
+            return None
+    return piece[0] / RATE, (piece[-1] + 1) / RATE
+
+
+def _echo(station, zero):
+    """Kde je v nahravce ozvena i s hlavou; whole rika, jestli jeji konec lezi v prohledanem useku."""
+    if station.signal is None:
+        return None
+    best = station.best
+    found = echo_extent(station.signal, best and best.crossing)
+    if not found:
+        return None
+    begin, end = found
+    if best:
+        begin = min(begin, float(best.times[0]))
+    return {'begin': round(station.start + begin - zero, 3), 'end': round(station.start + end - zero, 3),
+            'whole': bool(end < len(station.signal) / RATE - ECHO_SMOOTH)}
+
+
 def _picture(power):
     """Vykon [cas, kmitocet] jako sedy obrazek, vysoke kmitocty nahore."""
     low, high = DECIBELS
@@ -200,12 +247,25 @@ def _match(multibolid):
             'match__trajectory', 'event__station__observatory'))).order_by(*gmn.best_first()).first()
 
 
-def _timings(events):
+def _names(events):
+    """{jmeno zaznamu bez pripony: udalost}"""
     names = {}
     for e in events:
         path = gmn.raw_path(e)
         if path:
             names[os.path.basename(path)[:-len('_raws.fits')]] = e.pk
+    return names
+
+
+def lengths(events):
+    """{udalost: delka cele nahravky v sekundach}; delka udalosti je jen delka ozveny."""
+    names = _names(events)
+    return {names[name]: round(samples / (rate or 96000.0), 3) for name, samples, rate in RecordingTime.objects.filter(
+        name__in=names, samples__gt=0).values_list('name', 'samples', 'sample_rate')}
+
+
+def _timings(events):
+    names = _names(events)
     return {names[t.name]: t for t in RecordingTime.objects.filter(name__in=names, correction__isnull=False)}
 
 
@@ -259,7 +319,7 @@ def build(multibolid, events=None, match=None, timings=None):
         event = s.event
         item = {'station': event.station_id, 'name': event.station.name, 'event': event.pk,
                 'time_source': event.time_source, 'time_error': event.time_error,
-                'head': None, 'cameras': None, 'pictures': None}
+                'head': None, 'cameras': None, 'pictures': None, 'echo': _echo(s, zero)}
         if s.line:
             item['head'] = {
                 'strength': round(s.line.strength, 1), 'noise': round(s.noise, 1),

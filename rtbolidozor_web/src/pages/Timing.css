@@ -1,0 +1,73 @@
+.timing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-content: start;
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding-block: 6px;
+  }
+  .track {
+    position: relative;
+    grid-column: 1 / -1;
+    height: 18px;
+    border-radius: 4px;
+    background: var(--ground);
+  }
+  .moment {
+    grid-column: 1 / -1;
+    font-size: 0.875rem;
+  }
+  .bar {
+    position: absolute;
+    inset-block: 0;
+    min-width: 2px;
+    border-radius: 4px;
+    opacity: 0.4;
+  }
+  .echo {
+    position: absolute;
+    inset-block: 0;
+    border-radius: 2px;
+  }
+  .reflection {
+    width: 3px;
+    background: var(--ink);
+    outline: 1px solid var(--ground);
+  }
+  .passed {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--ground);
+    background: var(--ink);
+    box-sizing: content-box;
+  }
+  .track .reflection {
+    position: absolute;
+    inset-block: -3px;
+    margin-left: -1px;
+  }
+  .track .passed {
+    position: absolute;
+    top: 2px;
+    margin-left: -7px;
+  }
+  .key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+
+    > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .reflection {
+      height: 18px;
+    }
+  }
+}

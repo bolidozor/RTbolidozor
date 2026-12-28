@@ -16,8 +16,7 @@
     border-radius: 50%;
   }
 
-  .path,
-  .timing {
+  .path {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
@@ -30,37 +29,6 @@
   .meteor-map .leaflet-container {
     height: clamp(300px, 50vh, 420px);
     border-radius: 8px;
-  }
-
-  .timing li {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 12px;
-    padding-block: 6px;
-  }
-  .track {
-    position: relative;
-    grid-row: 2;
-    grid-column: 1 / -1;
-    height: 18px;
-    border-radius: 4px;
-    background: var(--ground);
-  }
-  .bar,
-  .reflection {
-    position: absolute;
-    inset-block: 0;
-  }
-  .bar {
-    min-width: 2px;
-    border-radius: 4px;
-  }
-  .reflection {
-    inset-block: -3px;
-    width: 3px;
-    margin-left: -1px;
-    background: var(--ink);
-    outline: 1px solid var(--ground);
   }
 
   .stations {
@@ -102,13 +70,6 @@
   .multibolid-detail {
     .views {
       grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    }
-    .timing li {
-      grid-template-columns: 200px minmax(0, 1fr) 90px;
-      align-items: center;
-    }
-    .track {
-      grid-area: auto;
     }
   }
 }

@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 import { observatoriesUrl, previewUrl, type MeteorEvent, type MultiStationEvent, type Observatory, type Page } from '../lib/api'
-import { formatError, multibolidLink, OTHER_COLOR, recordingBars, reflectionOf, sites, stationColors } from '../lib/meteor'
+import { formatError, multibolidLink, OTHER_COLOR, reflectionOf, sites, stationColors } from '../lib/meteor'
 import { formatClock, formatDateTime, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
 import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
 import Stars from './Stars'
+import Timing from './Timing'
 import './Multibolid.css'
 import './MultibolidDetail.css'
 import { GroupStatus, Icon, Notice, PageHead } from './ui'
@@ -18,58 +19,20 @@ const ExpectedHead = lazy(() => import('./HeadChart').then((module) => ({ defaul
 const Report = lazy(() => import('./Report'))
 const SideView = lazy(() => import('./SideView'))
 
-type Colors = Record<string, string>
-
 function Dot({ color }: { color?: string }) {
   return <span className="station-dot" style={{ background: color ?? OTHER_COLOR }} aria-hidden="true" />
 }
 
-/** When each station recorded, on one time scale. */
-function Timing({ group, colors }: { group: MultiStationEvent; colors: Colors }) {
-  const { bars, length } = recordingBars(group)
-  const percent = (seconds: number) => `${(Math.max(0, seconds) / length) * 100}%`
-  return (
-    <section className="card timing">
-      <h2>Recording times</h2>
-      <ul>
-        {bars.map(({ event, start, reflection }) => (
-          <li key={event.id}>
-            <span>{event.station.name}</span>
-            <span className="track" aria-hidden="true">
-              <span
-                className="bar"
-                style={{
-                  left: percent(start),
-                  width: percent(event.duration ?? 0),
-                  background: colors[event.station.identifier],
-                }}
-              />
-              {reflection !== null && <span className="reflection" style={{ left: percent(reflection) }} />}
-            </span>
-            <span className="numeric muted">+{start.toFixed(3)} s</span>
-          </li>
-        ))}
-      </ul>
-      <p className="muted">
-        The whole scale is {length.toFixed(1)} s long, from the start of the first recording. A recording starts a moment
-        before the echo, and not by the same time at every station.
-        {bars.some((bar) => bar.reflection !== null) &&
-          ' The light line marks when the reflection should come according to the cameras.'}
-        {bars.some(({ event }) => !event.corrected_start_time) &&
-          ' Times that are not corrected yet can be off by several seconds.'}
-      </p>
-    </section>
-  )
-}
-
 function Recording({ event, group, color }: { event: MeteorEvent; group: MultiStationEvent; color?: string }) {
   const { station, met_file: met, raw_file: raw, corrected_start_time: corrected } = event
+  const length = group.recording_lengths?.[event.id]
   const reflection = reflectionOf(event, group.gmn)
   const path = group.gmn?.find((match) => match.recordings.some((r) => r.event === event.id))?.trajectory
   const facts: [string, string][] = [
     ['Start (UTC)', corrected ? formatPreciseClock(corrected) : formatClock(event.obs_start_time)],
     ['Time from', timeSource(event) + (corrected && event.time_error !== null ? ` ${formatError(event.time_error)}` : '')],
-    ['Length', event.duration === null ? '—' : `${event.duration.toFixed(3)} s`],
+    ['Length of the echo', event.duration === null ? '—' : `${event.duration.toFixed(3)} s`],
+    ['Length of the recording', length === undefined ? '—' : `${length.toFixed(1)} s`],
     ['Peak frequency', event.peak_frequency === null ? '—' : `${event.peak_frequency.toFixed(1)} Hz`],
     ['Signal magnitude', event.magnitude === null ? '—' : event.magnitude.toFixed(3)],
   ]
@@ -201,9 +164,15 @@ function Detail({ group }: { group: MultiStationEvent }) {
           </section>
         )}
         {group.report ? (
-          <Report url={group.report} colors={colors} names={names} match={main} />
+          <Report url={group.report} group={group} colors={colors} names={names} match={main} />
+        ) : main ? (
+          <ExpectedHead group={group} match={main} colors={colors} names={names} />
         ) : (
-          main && <ExpectedHead match={main} colors={colors} names={names} />
+          events.length > 0 && (
+            <div className="card">
+              <Timing group={group} report={null} colors={colors} heading="h2" />
+            </div>
+          )
         )}
       </Suspense>
 
@@ -213,17 +182,14 @@ function Detail({ group }: { group: MultiStationEvent }) {
         </section>
       )}
       {events.length > 0 && (
-        <>
-          <Timing group={group} colors={colors} />
-          <section>
-            <h2>Recordings</h2>
-            <ul className="stations">
-              {events.map((event) => (
-                <Recording key={event.id} event={event} group={group} color={colors[event.station.identifier]} />
-              ))}
-            </ul>
-          </section>
-        </>
+        <section>
+          <h2>Recordings</h2>
+          <ul className="stations">
+            {events.map((event) => (
+              <Recording key={event.id} event={event} group={group} color={colors[event.station.identifier]} />
+            ))}
+          </ul>
+        </section>
       )}
     </>
   )

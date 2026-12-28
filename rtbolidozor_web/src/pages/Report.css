@@ -47,6 +47,11 @@
     opacity: 0.8;
   }
 
+  .beside {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
   .layers {
     display: flex;
     flex-wrap: wrap;
@@ -96,6 +101,13 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
     gap: 12px;
+  }
+}
+
+@media (min-width: 1000px) {
+  .report .beside {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 32px;
   }
 }
 

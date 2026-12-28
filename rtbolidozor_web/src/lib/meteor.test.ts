@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { event, gmnMatch, group, observatory, station } from '../test/data'
+import { event, gmnMatch, group, observatory, station, meteorReport } from '../test/data'
 import { extent, formatError, heightAt, OTHER_COLOR, placeAt, recordingBars, sites, stationColors } from './meteor'
 
 const events = [event(1, '2026-12-27T10:15:00Z'), event(2, '2026-12-27T10:15:01.500Z', station('BBB-R1'))]
@@ -38,11 +38,18 @@ it('joins receivers of one observatory and leaves out unknown places', () => {
   expect(sites(['A-R1', 'A-R2', 'C-R1'], all)).toEqual([{ place: [49.5, 15.25], stations: ['A-R1', 'A-R2'] }])
 })
 
-it('puts recordings and reflections on one scale', () => {
-  const { bars, length } = recordingBars({ ...group('g', events), gmn: [gmnMatch(events.slice(0, 1))] })
-  expect(bars.map(({ start, reflection }) => [start, reflection])).toEqual([[0, 0.4], [1.5, null]])
-  expect(length).toBe(2)
-  expect(recordingBars(group('g', events)).bars[0].reflection).toBeNull()
+it('puts recordings, reflections and measured crossings on one scale', () => {
+  const matched = { ...group('g', events), gmn: [gmnMatch(events.slice(0, 1))], recording_lengths: { [events[0].id]: 4 } }
+  const report = { ...meteorReport(events), zero: events[0].obs_start_time }
+  const { bars, zero, length } = recordingBars(matched, report)
+  // The last station of the report has no head
+  expect(bars.map(({ start, length, echo, reflection, crossing }) => [start, length, echo && Number(echo.end.toFixed(6)), reflection, crossing])).toEqual([
+    [0, 4, 1.8, 0.4, 0.6],
+    [1.5, null, null, null, null],
+  ])
+  expect([zero, length]).toEqual([Date.parse(events[0].obs_start_time), 4])
+  // The length of the echo is no substitute for the length of the recording
+  expect(recordingBars(group('g', events), null)).toMatchObject({ bars: [{ length: null, reflection: null, crossing: null }, {}], length: 1.5 })
 })
 
 it('writes errors in fitting units', () => {

@@ -93,6 +93,7 @@ export function meteorReport(events: MeteorEvent[], cameras = false): MeteorRepo
     const heard = i < events.length - 1
     return {
       station: station.identifier, name: station.name, event: id, time_source: i === 1 ? 'ntp' : 'gps', time_error: 0.000003,
+      echo: heard ? { begin: crossing - 0.3, end: crossing + 1.2 + i, whole: true } : null,
       head: heard ? { strength: 60, noise: 8, methods: { spectrogram: measurement(8760), iq: measurement(8800) } } : null,
       cameras: cameras
         ? { reflection: crossing, slope: 8330, speed: 61.9, curve: [[crossing - 0.9, 6700, false], [crossing - 0.3, 2450, true], [crossing, 0, true], [crossing + 0.5, -4000, true]] }

@@ -162,7 +162,7 @@ const COLUMNS: [label: string, meaning?: string][] = [
   ['Stations'],
   ['Doppler', 'Stations where the Doppler shift of the head was measured; — when not processed yet'],
   ['GPS time', 'Recordings with time from GPS'],
-  ['Longest [s]', 'The longest recording'],
+  ['Longest [s]', 'The longest echo'],
   ['GMN match', 'How sure the match with the Global Meteor Network is'],
   ['Cameras', 'GMN cameras that saw the meteor'],
   ['Shower'],
