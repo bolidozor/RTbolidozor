@@ -1,12 +1,18 @@
-version: '3'
+# Without a limit the logs of a container grow until the disk is full
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: "5"
+
 services:
   django:
-    image: django:latest
+    image: bolidozor-backend
     container_name: bolidozor-django
+    logging: *logging
     restart: unless-stopped
-    build:
-      context: ./rtbolidozor_backend
-      dockerfile: Dockerfile_guicorn
+    build: ./rtbolidozor_backend
+    command: python manage.py runserver 0.0.0.0:8001
 
     volumes:
       - /data/bolidozor/django:/data
@@ -24,12 +30,10 @@ services:
       - internal_net
 
   websocket:
-    image: django:latest
+    image: bolidozor-backend
     container_name: bolidozor-websocket
+    logging: *logging
     restart: unless-stopped
-    build:
-      context: ./rtbolidozor_backend
-      dockerfile: Dockerfile_daphne
     volumes:
       - /data/bolidozor/websocket:/data
       - ./rtbolidozor_backend/:/app
@@ -45,12 +49,10 @@ services:
     command: daphne -b 0.0.0.0 -p 8001 rtbolidozor_backend.asgi:application
 
   worker:
-    image: django:latest
+    image: bolidozor-backend
     container_name: bolidozor-worker
+    logging: *logging
     restart: unless-stopped
-    build:
-      context: ./rtbolidozor_backend
-      dockerfile: Dockerfile_guicorn
 
     volumes:
       - /data/bolidozor/django:/data
@@ -73,6 +75,7 @@ services:
   web:
     image: ghcr.io/bolidozor/bolidozor-web:${WEB_TAG:-nextgen}
     container_name: bolidozor-web
+    logging: *logging
     restart: unless-stopped
     networks:
       - internal_net
@@ -80,6 +83,7 @@ services:
   redis:
     image: redis:latest
     container_name: bolidozor-redis
+    logging: *logging
     restart: always
     volumes:
       - /data/bolidozor/redis:/root/redis
@@ -90,11 +94,12 @@ services:
       - internal_net
 
   db:
-    image: postgres:13
+    image: postgres:18
     container_name: bolidozor-postgres
+    logging: *logging
     restart: unless-stopped
     volumes:
-      - /data/bolidozor/postgres:/var/lib/postgresql/data
+      - /data/bolidozor/postgres18:/var/lib/postgresql
     env_file:
       - /data/bolidozor/.env
 #    ports:
@@ -105,6 +110,7 @@ services:
   nginx:
     image: nginx:latest
     container_name: bolidozor-nginx
+    logging: *logging
     restart: unless-stopped
     build:
       context: ./rtbolidozor_nginx

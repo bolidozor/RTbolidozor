@@ -1,0 +1,56 @@
+name: Backend
+
+on:
+  push:
+    branches: [nextgen, 'feature/**']
+    paths: ['rtbolidozor_backend/**', 'rtbolidozor_tools/upgrade_postgres.sh', 'docker-compose.yml', '.github/workflows/backend.yml']
+  pull_request:
+    paths: ['rtbolidozor_backend/**', 'rtbolidozor_tools/upgrade_postgres.sh', 'docker-compose.yml', '.github/workflows/backend.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DATA: /tmp/bolidozor
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t bolidozor-backend rtbolidozor_backend
+      - name: Start PostgreSQL 13 and Redis
+        run: |
+          mkdir -p $DATA
+          cat > $DATA/.env <<END
+          POSTGRES_USER=bolidozor
+          POSTGRES_PASSWORD=test
+          POSTGRES_DB=bolidozor
+          DJANGO_DATABASE_NAME=bolidozor
+          DJANGO_DATABASE_USER=bolidozor
+          DJANGO_DATABASE_PASSWORD=test
+          DJANGO_SECRET_KEY=test
+          END
+          docker network create test
+          docker run -d --name bolidozor-postgres --network test --env-file $DATA/.env postgres:13
+          docker run -d --name redis --network test redis
+          timeout 60 sh -c 'until docker exec bolidozor-postgres pg_isready -h 127.0.0.1; do sleep 1; done'
+          docker exec bolidozor-postgres psql -U bolidozor -c \
+            "create table events as select n, md5(n::text) as hash from generate_series(1, 200000) n; create index on events (hash)"
+      - name: Move the database to PostgreSQL 18
+        run: |
+          rtbolidozor_tools/upgrade_postgres.sh trial
+          test ! -e $DATA/postgres18-trial
+          rtbolidozor_tools/upgrade_postgres.sh final
+          docker run -d --name db --network test --env-file $DATA/.env -v $DATA/postgres18:/var/lib/postgresql postgres:18
+          timeout 60 sh -c 'until docker exec db pg_isready -h 127.0.0.1; do sleep 1; done'
+          test "$(docker exec db psql -U bolidozor -Atc 'select count(*) from events')" = 200000
+      - name: Run the tests
+        run: |
+          docker run --rm --network test --env-file $DATA/.env bolidozor-backend \
+            sh -c 'python manage.py makemigrations --check --dry-run && python manage.py test'

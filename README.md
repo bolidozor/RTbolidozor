@@ -21,6 +21,24 @@ curl -X PATCH $URL -H "Authorization: Token $TOKEN" -H "Content-Type: applicatio
 Writing needs a user who is allowed to change that kind of record. Registration is open, so a new account can only
 read: give the user the permission (for example "Can change event") in the admin and create a token for it there.
 
+## Server
+
+`docker compose up -d --build` starts everything. Secrets are not in this public repository: they are read from
+`/data/bolidozor/.env`.
+
+| Variable | Meaning |
+| --- | --- |
+| `DJANGO_SECRET_KEY` | required; `python3 -c "import secrets; print(secrets.token_urlsafe(50))"`. A new one signs everybody out. |
+| `DJANGO_DATABASE_NAME`, `DJANGO_DATABASE_USER`, `DJANGO_DATABASE_PASSWORD` | database login |
+| `SITE_URL` | public address, `https://rtbolidozor.astro.cz` unless set |
+| `DJANGO_DEBUG` | `1` shows error details in the browser; only for development |
+
+Versions of Python packages are pinned in `rtbolidozor_backend/requirements.txt`. To update them, change
+`requirements.in` if needed and run the command from the first lines of `requirements.txt` with `--upgrade`.
+
+The database is PostgreSQL 18 in `/data/bolidozor/postgres18`. `rtbolidozor_tools/upgrade_postgres.sh` moved it from
+version 13 and never changes the old directory.
+
 ## Instalace na stanici
 
 mkdir ~/repos && cd ~/repos

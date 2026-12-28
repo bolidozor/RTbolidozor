@@ -1,0 +1,21 @@
+Django
+daphne
+channels
+channels_redis
+gunicorn
+psycopg[binary]
+redis
+djangorestframework
+drf-spectacular[sidecar]
+djoser
+django-cors-headers
+django-allauth[socialaccount]
+django-import-export
+django-q2
+whitenoise
+pillow
+astropy
+# The server's virtual CPU has no SSE4.2, which newer numpy needs to start
+numpy<2.4
+pandas
+glob2

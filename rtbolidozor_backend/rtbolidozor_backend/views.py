@@ -19,7 +19,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Prefetch
 
 from django.utils import timezone
-from datetime import timedelta
+from datetime import timedelta, timezone as datetime_timezone
 
 
 from drf_spectacular.types import OpenApiTypes
@@ -86,7 +86,7 @@ class SnapshotListAtTime(APIView):
 
         # Web posila cas bez pasma, mysli tim UTC
         if timezone.is_naive(timestamp):
-            timestamp = timezone.make_aware(timestamp, timezone.utc)
+            timestamp = timezone.make_aware(timestamp, datetime_timezone.utc)
 
         # Web ukazuje 1,5 minuty na obe strany; snimek trva minutu
         snapshots = snapshots_between(timestamp - timedelta(seconds=150), timestamp + timedelta(seconds=90))
@@ -297,7 +297,7 @@ class TimeStatisticsList(APIView):
         if not value:
             return None
         parsed = timezone.datetime.fromisoformat(value.replace('Z', '+00:00'))
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=datetime_timezone.utc)
 
 
 class GmnMatchList(APIView):
