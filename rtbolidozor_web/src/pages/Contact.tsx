@@ -1,3 +1,4 @@
+import { DISCORD } from '../lib/links'
 import { PageHead } from './ui'
 
 const LINKS = [
@@ -15,6 +16,14 @@ export default function Contact() {
         from you.
       </PageHead>
       <div className="prose">
+        <h2>Chat with us on Discord</h2>
+        <p>Discord is where the Bolidozor network talks: ask a question, share an observation or get help with a station.</p>
+        <p>
+          <a href={DISCORD} className="button primary" target="_blank" rel="noreferrer">
+            Join our Discord
+          </a>
+        </p>
+        <h2>Email</h2>
         <p>
           Write to <a href="mailto:bolidozor@googlegroups.com">bolidozor@googlegroups.com</a> or join the{' '}
           <a href="https://groups.google.com/forum/#!forum/bolidozor">mailing list</a>.

@@ -28,6 +28,9 @@ describe('application', () => {
     await userEvent.click(more)
     await userEvent.click(menu.getByRole('link', { name: 'Contact' }))
     expect(screen.getByRole('heading', { name: 'Get in touch' })).toBeInTheDocument()
+    for (const name of ['Join our Discord', 'Discord']) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', 'https://discord.gg/jHq5BhtyJA')
+    }
     expect(more).toHaveAttribute('aria-expanded', 'false')
   })
 

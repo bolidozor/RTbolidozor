@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router'
 import { trackPage } from './lib/analytics'
+import { DISCORD } from './lib/links'
 import About from './pages/About'
 import Contact from './pages/Contact'
 import Home from './pages/Home'
@@ -125,6 +126,7 @@ export default function App() {
         <footer className="footer">
           <span>Bolidozor radio meteor network</span>
           <a href="https://bolidozor.cz">bolidozor.cz</a>
+          <a href={DISCORD}>Discord</a>
           <a href="https://github.com/bolidozor">GitHub</a>
         </footer>
       )}
