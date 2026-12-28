@@ -302,9 +302,9 @@ def match_gmn(since=None):
 
 
 def make_reports():
-    """Kazdou pulhodinu: balicky pro reporty multibolidu, v jednom procesu s nizkou prioritou.
+    """Kazdou pulhodinu: balicky pro reporty multibolidu, s nizkou prioritou.
 
-    Ma vlastni proces: v kontejneru si proces prioritu snizi, ale zpatky uz ji zvysit nesmi,
+    Maji vlastni proces a ten jeste nekolik dalsich: v kontejneru si proces prioritu snizi, ale zpatky uz ji zvysit nesmi,
     a worker po teto uloze dela i jine.
     """
     with task_lock('make_reports', timeout=2400) as acquired:

@@ -7,16 +7,21 @@ s ostatnimi daty. Pocita se predem na pozadi (tasks.make_reports) a da se kdykol
 import glob
 import hashlib
 import json
+import multiprocessing
 import os
 import time
 import uuid
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+from django.db import connection
 from django.db.models import Prefetch
 from PIL import Image
 
-from . import gmn, head_echo
+from . import gmn, head_echo, report_process
 from .gmn_doppler import RATE, cut_out
 from .models import CachedStats, GmnMatch, GmnRecording, MultiStationEvent, RecordingTime
 from .multibolids import CALIBRATED
@@ -28,6 +33,9 @@ GROUP = 1005                                # bolidozor
 
 VERSION = 1                                 # po zmene vypoctu se balicky delaji znovu
 STATE_KEY = 'reports'
+LOCK_KEY = 7302614                          # zamek celeho behu, rucniho i planovaneho
+
+reading = [0.0]                             # [s] cteni nahravek u prave delaneho balicku
 
 SEARCH_BEFORE, SEARCH_SECONDS = .5, 8.0     # hlava byva 1 az 2 s po zacatku nahravky
 SAME_METEOR = .7                            # [s] nejvetsi rozdil odrazu mezi stanicemi
@@ -73,11 +81,14 @@ class Station:
             return
         start = timing.start_ms / 1000 + timing.correction
         around = self.match_row.reflection_time.timestamp() - 3 if self.match_row else start
+        began = time.monotonic()
         try:
             cut = cut_out(path, start, timing.sample_rate or 96000.0, timing.samples,
                           max(start, around), SEARCH_BEFORE, SEARCH_SECONDS)
         except OSError:
             return
+        finally:
+            reading[0] += time.monotonic() - began
         if cut and len(cut[1]) > RATE / 2:
             self.start, self.signal = cut[0], cut[1].astype('c8')
 
@@ -277,9 +288,10 @@ def _give_to_group(path, mode):
 
 
 def _write(path, save):
-    save(path + '.part')
-    _give_to_group(path + '.part', 0o664)
-    os.replace(path + '.part', path)
+    part = f'{path}.{os.getpid()}.part'
+    save(part)
+    _give_to_group(part, 0o664)
+    os.replace(part, path)
 
 
 def _make_directory(path):
@@ -292,8 +304,33 @@ def _make_directory(path):
         _give_to_group(p, 0o775)
 
 
+@contextmanager
+def _lock(key):
+    """Zamek v databazi, plati pro vsechny procesy i kontejnery. Pusti se i po padu procesu."""
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_try_advisory_lock(%s)', [key])
+        acquired = cursor.fetchone()[0]
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                cursor.execute('SELECT pg_advisory_unlock(%s)', [key])
+
+
+def lock_key(multibolid):
+    return int.from_bytes(multibolid.pk.bytes[:8], 'big', signed=True)
+
+
 def make(multibolid):
-    """Vyrobi balicek, kdyz chybi nebo se zmenily jeho vstupy. Vraci, jestli ho vyrobila."""
+    """Vyrobi balicek, kdyz chybi nebo se zmenily jeho vstupy.
+
+    Vraci, jestli ho vyrobila, nebo None, kdyz ho prave dela jiny proces.
+    """
+    with _lock(lock_key(multibolid)) as acquired:
+        return _make(multibolid) if acquired else None
+
+
+def _make(multibolid):
     events, match = _events(multibolid), _match(multibolid)
     timings = _timings(events)
     target = os.path.join(REPORTS_DIR, directory(multibolid))
@@ -315,8 +352,8 @@ def make(multibolid):
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(content, f, ensure_ascii=False, separators=(',', ':'))
     _write(report, save)        # posledni: bez nej web balicek neukaze
-    for name in os.listdir(target):     # po stanicich, ktere uz k multibolidu nepatri
-        if name.endswith('.webp') and name not in files:
+    for name in os.listdir(target):     # po stanicich, ktere uz k nemu nepatri, a po preruseni
+        if name.endswith(('.webp', '.part')) and name not in files:
             os.remove(os.path.join(target, name))
     return True
 
@@ -385,11 +422,59 @@ def _waiting(packages, matches, state, now):
     return result
 
 
-def make_recent(budget=1500, now=None):
+def make_one(pk):
+    """Balicek jednoho multibolidu; vraci (co se stalo, sekundy cekani na nahravky, sekundy celkem)."""
+    began = time.monotonic()
+    reading[0] = 0.0
+    try:
+        multibolid = MultiStationEvent.objects.filter(pk=pk, status='precise').first()
+        if not multibolid:      # mezitim zruseny
+            result = 'cancelled'
+        else:
+            result = {True: 'made', False: 'unchanged', None: 'busy'}[make(multibolid)]
+    except Exception as e:
+        print(f'Report {pk}: {type(e).__name__}: {e}', flush=True)
+        result = 'failed'
+    return result, reading[0], time.monotonic() - began
+
+
+def _results(waiting, processes, in_time):
+    """Dvojice (multibolid, vysledek make_one), jak jsou hotove; po case uz dalsi nezacina."""
+    waiting = iter(waiting)
+    if processes == 1:
+        while in_time() and (pk := next(waiting, None)):
+            yield pk, make_one(pk)
+        return
+    # spawn: proces si otevre vlastni spojeni s databazi, zadne nezdedi
+    with ProcessPoolExecutor(processes, multiprocessing.get_context('spawn'), report_process.start) as pool:
+        running = {}
+        while True:
+            while len(running) < processes and in_time() and (pk := next(waiting, None)):
+                running[pool.submit(report_process.make_one, pk)] = pk
+            if not running:
+                return
+            for future in wait(running, return_when=FIRST_COMPLETED).done:
+                pk = running.pop(future)
+                try:
+                    yield pk, future.result()
+                except BrokenProcessPool:       # proces zabil system, treba kvuli pameti
+                    for other in [pk, *running.values()]:
+                        yield other, ('failed', 0.0, 0.0)
+                    print('Report: vypocetni proces skoncil, zbytek priste', flush=True)
+                    return
+
+
+def make_recent(budget=1500, now=None, processes=1):
     """Smaze balicky zrusenych multibolidu a vyrobi chybejici a zmenene, od nejnovejsich."""
     if not os.path.isdir(STORAGE_PROOF):
         raise RuntimeError(f'{STORAGE_PROOF} neexistuje, uloziste neni pripojene')
-    now = now or datetime.now(timezone.utc)
+    with _lock(LOCK_KEY) as acquired:
+        if not acquired:
+            return {'skipped': 'already running'}
+        return _make_recent(budget, now or datetime.now(timezone.utc), processes)
+
+
+def _make_recent(budget, now, processes):
     began = time.monotonic()
     row, _ = CachedStats.objects.get_or_create(key=STATE_KEY, defaults={'data': {}})
     # Po zmene VERSION plati za zastarale vsechno, co vzniklo driv
@@ -408,26 +493,28 @@ def make_recent(budget=1500, now=None):
     counts = {'made': 0, 'unchanged': 0, 'failed': 0, 'removed': _remove_cancelled(packages)}
     waiting = _waiting(packages, matches, row.data, now)
     done = 0
-    for pk in waiting:
-        if time.monotonic() - began >= budget:
-            break
+    seconds = [0.0, 0.0]
+    processes = max(1, min(processes, len(waiting)))
+    for pk, (result, read, total) in _results(waiting, processes, lambda: time.monotonic() - began < budget):
         done += 1
-        key = str(pk)
-        multibolid = MultiStationEvent.objects.filter(pk=pk, status='precise').first()
-        if not multibolid:      # mezitim zruseny
+        if result == 'failed' and not os.path.isdir(STORAGE_PROOF):
+            raise RuntimeError('Uloziste se behem prace odpojilo')
+        if result in ('cancelled', 'busy'):
             continue
-        try:
-            counts['made' if make(multibolid) else 'unchanged'] += 1
-            row.data['failed'].pop(key, None)
-        except Exception as e:
-            if not os.path.isdir(STORAGE_PROOF):
-                raise
-            counts['failed'] += 1
+        key = str(pk)
+        counts[result] += 1
+        if result == 'made':
+            seconds = [seconds[0] + read, seconds[1] + total]
+        if result == 'failed':
             row.data['failed'][key] = datetime.now(timezone.utc).isoformat()
-            print(f'Report {pk}: {type(e).__name__}: {e}', flush=True)
+        else:
+            row.data['failed'].pop(key, None)
         if key in matches:
             row.data['matches'][key] = matches[key]
         else:
             row.data['matches'].pop(key, None)
         row.save()
-    return {**counts, 'waiting': len(waiting) - done}
+    made = max(1, counts['made'])
+    return {**counts, 'waiting': len(waiting) - done, 'processes': processes,
+            'seconds_per_report': round(seconds[1] / made, 1), 'seconds_reading': round(seconds[0] / made, 1),
+            'seconds': round(time.monotonic() - began)}

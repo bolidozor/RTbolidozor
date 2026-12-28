@@ -129,13 +129,16 @@ a čas, kdy protne nosnou. Rychlost v km/s se počítá jen u meteorů spárovan
 
 Dělají se jen multibolidy ve stavu `precise`, vždy od nejnovějších: ty, které balíček nemají, a ty, kterým se od
 jeho poslední kontroly změnily nahrávky nebo shoda s GMN. Balíček zrušeného multibolidu se smaže. Jeden report
-trvá asi 25 s, běží jeden proces s nízkou prioritou. Smazaný balíček se udělá znovu sám. Když se některý
+trvá asi půl minuty výpočtu. Počítá se jich najednou 8, s nízkou prioritou; jiný počet nastaví proměnná
+`REPORTS_PROCESSES` v `.env`. Smazaný balíček se udělá znovu sám. Když se některý
 nepovede, zkusí se znovu po dni nebo po změně multibolidu. Kolik jich ještě čeká, je ve výsledku úlohy
 (`waiting`). Ručně:
 
 ```bash
-docker exec bolidozor-worker python3 manage.py make_reports --budget 60
+docker exec bolidozor-worker python3 manage.py make_reports --budget 1500 --processes 12
 ```
+
+Plánovaný běh se mezitím přeskočí.
 
 Všechno znovu, po změně výpočtu: zvýšit `VERSION` v `reports.py`.
 

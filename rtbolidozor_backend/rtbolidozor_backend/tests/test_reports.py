@@ -3,12 +3,15 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase
+from django.db import connection
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
 from rtbolidozor_backend import head_echo, reports, tasks
 from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET, RATE
@@ -51,7 +54,8 @@ class HeadEchoTest(SimpleTestCase):
         self.assertEqual(head_echo.find_head(np.ones(100, complex)), (None, None))
 
 
-class PackageTest(TestCase):
+class Storage:
+    """Uloziste v docasne slozce a multibolidy s umelymi nahravkami."""
     CROSSINGS = {'AAA-R1': 1.40, 'BBB-R1': 1.45, 'CCC-R1': 1.43}
 
     def setUp(self):
@@ -91,6 +95,8 @@ class PackageTest(TestCase):
         with open(os.path.join(self.target, reports.directory(multibolid), 'report.json')) as f:
             return json.load(f)
 
+
+class PackageTest(Storage, TestCase):
     def test_package_without_cameras(self):
         multibolid = self.multibolid()
         address = '/api/v1/multiStationEvent/'
@@ -154,8 +160,12 @@ class PackageTest(TestCase):
 
     def test_what_did_not_fit_waits_and_a_failure_is_not_repeated_at_once(self):
         events = [self.multibolid(T0 - timedelta(days=d)) for d in range(3)]
-        with patch.object(reports, 'make', side_effect=ValueError('spatny soubor')), \
-                patch.object(reports.time, 'monotonic', side_effect=[0, 0, 2000]):
+        clock = Mock(monotonic=Mock(return_value=0))
+
+        def make(multibolid):
+            clock.monotonic.return_value = 2000
+            raise ValueError('spatny soubor')
+        with patch.object(reports, 'make', make), patch.object(reports, 'time', clock):
             counts = reports.make_recent(budget=1000)
         self.assertEqual((counts['made'], counts['failed'], counts['waiting']), (0, 1, 2))
         self.assertEqual(self.run_recent()[1], [events[1].pk, events[2].pk])
@@ -201,11 +211,67 @@ class PackageTest(TestCase):
         MultiStationEvent.objects.filter(pk=cancelled.pk).update(status='precise')      # ozil
         self.assertEqual(self.run_recent()[1], [cancelled.pk])
 
+    def test_only_one_run_at_a_time(self):
+        self.multibolid()
+        # Zamek patri spojeni, takze ho drzi jine nez to testovaci
+        other = connection.copy()
+        self.addCleanup(other.close)
+        with other.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_lock(%s)', [reports.LOCK_KEY])
+        self.assertEqual(self.run_recent(), ({'skipped': 'already running'}, []))
+        other.close()
+        self.assertEqual(self.run_recent()[0]['made'], 1)
+
     def test_nothing_is_written_without_the_storage(self):
         self.multibolid()
         with patch.object(reports, 'STORAGE_PROOF', '/neni'), self.assertRaises(RuntimeError):
             reports.make_recent()
         self.assertFalse(os.path.exists(self.target))
+
+
+class ProcessesTest(Storage, TransactionTestCase):
+    """Vypocetni procesy maji vlastni spojeni, takze vidi jen data ulozena mimo transakci."""
+
+    def test_events_are_shared_among_processes(self):
+        multibolids = [self.multibolid(T0 - timedelta(days=d)) for d in range(3)]
+        environment = {'REPORTS_DIR': self.target, 'DJANGO_DATABASE_NAME': connection.settings_dict['NAME']}
+        with patch.dict(os.environ, environment):
+            counts = reports.make_recent(processes=2)
+        self.assertEqual((counts['made'], counts['failed'], counts['waiting'], counts['processes']), (3, 0, 0, 2))
+        for multibolid in multibolids:
+            self.assertEqual(self.read(multibolid)['id'], str(multibolid.pk))
+        self.assertEqual(reports.make_recent(processes=2)['made'], 0)
+
+    def at_once(self, function):
+        """Vysledky funkce spustene dvakrat naraz, pokazde s vlastnim spojenim s databazi."""
+        together = threading.Barrier(2)
+
+        def run(_):
+            try:
+                connection.ensure_connection()
+                together.wait()
+                return function()
+            finally:
+                connection.close()
+        with ThreadPoolExecutor(2) as pool:
+            return list(pool.map(run, range(2)))
+
+    def test_two_runs_at_once_make_every_report_once(self):
+        for d in range(2):
+            self.multibolid(T0 - timedelta(days=d))
+        built = []
+        build = reports.build
+        with patch.object(reports, 'build', lambda m, *rest: built.append(m.pk) or build(m, *rest)):
+            results = self.at_once(reports.make_recent)
+        self.assertCountEqual([r.get('made') for r in results], [2, None])
+        self.assertIn({'skipped': 'already running'}, results)
+        self.assertEqual(len(built), len(set(built)))
+
+    def test_one_report_is_not_made_twice_at_once(self):
+        multibolid = self.multibolid()
+        self.assertCountEqual(self.at_once(lambda: reports.make(multibolid)), [True, None])
+        self.assertFalse([n for n in os.listdir(os.path.join(self.target, reports.directory(multibolid))) if 'part' in n])
+        self.assertFalse(reports.make(multibolid))      # zamek je zase volny
 
 
 class TaskTest(SimpleTestCase):
@@ -222,7 +288,9 @@ class TaskTest(SimpleTestCase):
 
     def test_command_lowers_only_its_own_priority(self):
         with patch.object(reports, 'make_recent', return_value={'made': 0}) as make, \
-                patch('os.setpriority') as priority, patch('sys.stdout'):
-            call_command('make_reports', budget=5)
-        make.assert_called_once_with(5)
+                patch('os.setpriority') as priority, patch('os.sched_setaffinity') as cores, \
+                patch.dict(os.environ), patch('sys.stdout'):
+            call_command('make_reports', budget=5, processes=3)
+        make.assert_called_once_with(5, processes=3)
         priority.assert_called_once()
+        cores.assert_called_once_with(0, range(os.cpu_count()))
