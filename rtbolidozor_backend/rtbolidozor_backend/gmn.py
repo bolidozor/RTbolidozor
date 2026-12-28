@@ -1,0 +1,344 @@
+"""Parovani nahravek s drahami meteoru z Global Meteor Network (data CC BY 4.0).
+
+Pro kazdou drahu se spocte, kdy a odkud dopadne odraz GRAVES ke kazde stanici, a hledaji
+se nahravky, ktere v tu chvili zacaly. Rychlost ozveny hlavy pak shodu potvrdi.
+"""
+import hashlib
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from email.utils import formatdate
+
+import numpy as np
+from django.db import transaction
+from django.db.models import Max
+
+from .gmn_doppler import cut_out, measure_head
+from .gmn_geometry import Trajectory, doppler, parse_summary, reflection, without_duplicates
+from .models import (CachedStats, Event, GmnMatch, GmnRecording, GmnTrajectory, MultiStationEvent,
+                     RecordingTime, Station)
+from .multibolids import CALIBRATED
+
+DAILY_URL = 'https://globalmeteornetwork.org/data/traj_summary_data/daily/'
+CACHE_DIR = os.environ.get('GMN_CACHE_DIR', '/tmp/gmn')
+USER_AGENT = 'meteor-data-client'
+
+# Nahravka zacina kousek pred ozvenou; v srpnu 2026 0,3 az 3,2 s pred vypoctenym odrazem.
+# Obsahuje to i chybu casu GMN, ktera byva nekolik desetin sekundy.
+START_WINDOW = -3.2, -0.3               # [s]
+MIN_STATIONS = 2
+SHOWN_STATIONS = 3
+EDGE_KM = 2.0                           # odraz tesne za koncem svetelne drahy je jeste jeji soucast
+
+HEAD_STRENGTH = 7.0                     # sum podel nahodne krivky byva nejvys 5,7
+HEAD_OVER_NOISE = 1.5
+SPEED_TOLERANCE = 0.05
+
+RECENT_NIGHTS = 7
+FINAL_AFTER = 30                        # [dny] GMN drahy jeste nejakou dobu zpresnuje
+CHANCE_SHIFTS = (-26, -19, -13, -8, -5, 5, 8, 13, 19, 26)   # [min]
+NIGHTS_KEY = 'gmn_nights'
+DEFAULT_ALTITUDE = 400.0
+
+
+# --- data z GMN ------------------------------------------------------------------------
+
+def _fetch(url, path=None):
+    """Stahne url. S path ho uklada a znovu stahuje, jen kdyz se na serveru zmenil."""
+    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    if path and os.path.exists(path):
+        request.add_header('If-Modified-Since', formatdate(os.path.getmtime(path), usegmt=True))
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read()
+            modified = response.headers.get('Last-Modified')
+    except urllib.error.HTTPError as e:
+        if e.code != 304:
+            raise
+        with open(path, 'rb') as f:
+            return f.read().decode('utf-8', 'replace')
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.part', 'wb') as f:
+            f.write(data)
+        os.replace(path + '.part', path)
+        if modified:
+            when = datetime.strptime(modified, '%a, %d %b %Y %H:%M:%S GMT').replace(tzinfo=timezone.utc).timestamp()
+            os.utime(path, (when, when))
+    return data.decode('utf-8', 'replace')
+
+
+def list_daily_files():
+    """{datum: [jmena souboru]} z vypisu adresare."""
+    files = defaultdict(set)
+    for name, day in re.findall(r'href="(traj_summary_(\d{8})_solrange_[\d.\-]+\.txt)"', _fetch(DAILY_URL)):
+        files[datetime.strptime(day, '%Y%m%d').date()].add(name)
+    return {day: sorted(names) for day, names in files.items()}
+
+
+def load_night(night, files):
+    """Drahy od poledne dne night do dalsiho poledne UTC.
+
+    Soubory jsou delene podle delky Slunce, takze noc muze zasahovat i do sousednich.
+    """
+    start = datetime(night.year, night.month, night.day, 12, tzinfo=timezone.utc)
+    trajectories = {}
+    for offset in (-1, 0, 1, 2):
+        for name in files.get(night + timedelta(days=offset), ()):
+            for t in parse_summary(_fetch(DAILY_URL + name, os.path.join(CACHE_DIR, name)).splitlines()):
+                if start.timestamp() <= t.time < start.timestamp() + 86400:
+                    trajectories[t.identifier] = t
+    return without_duplicates(trajectories.values())
+
+
+def clean_cache(keep_days=10):
+    try:
+        for entry in os.scandir(CACHE_DIR):
+            if time.time() - entry.stat().st_ctime > keep_days * 86400:
+                os.remove(entry.path)
+    except FileNotFoundError:
+        pass
+
+
+# --- hledani shod ----------------------------------------------------------------------
+
+def position(observatory):
+    """(sirka, delka, vyska v m)"""
+    altitude = DEFAULT_ALTITUDE if observatory.altitude is None else observatory.altitude
+    return float(observatory.latitude), float(observatory.longitude), altitude
+
+
+def receivers():
+    """{stanice: poloha}"""
+    return {
+        station.identifier: position(station.observatory) for station in Station.objects.select_related('observatory')
+        if station.observatory.latitude or station.observatory.longitude}
+
+
+class Recordings:
+    """Zacatky zkalibrovanych nahravek kazde stanice, serazene podle casu."""
+
+    def __init__(self, start, end):
+        rows = defaultdict(list)
+        for pk, station, when in Event.objects.filter(
+                time_source__in=CALIBRATED, corrected_start_time__range=(start, end),
+        ).order_by('corrected_start_time').values_list('pk', 'station_id', 'corrected_start_time'):
+            rows[station].append((when.timestamp(), pk))
+        self.times = {s: np.array([r[0] for r in v]) for s, v in rows.items()}
+        self.ids = {s: [r[1] for r in v] for s, v in rows.items()}
+
+    def find(self, reflections, shift=0.0):
+        """{stanice: (event, zacatek minus odraz)} nahravek, ktere zacaly v ocekavanou chvili."""
+        found = {}
+        for station, r in reflections.items():
+            times = self.times[station]
+            low, high = np.searchsorted(times, [r.time + shift + START_WINDOW[0], r.time + shift + START_WINDOW[1]])
+            if high > low:
+                delays = times[low:high] - r.time - shift
+                best = int(np.argmin(abs(delays - sum(START_WINDOW) / 2)))
+                found[station] = self.ids[station][low + best], float(delays[best])
+        return found
+
+
+def is_outside(trajectory, reflections):
+    """Lezi vsechny odrazy mimo cast drahy, kterou videly kamery?"""
+    return all(r.distance < -EDGE_KM or r.distance > trajectory.length + EDGE_KM for r in reflections)
+
+
+def grade(stations, outside, ratios):
+    """Stupen jistoty; ratios jsou zmerene rychlosti proti GMN od nejsilnejsi ozveny."""
+    if stations < SHOWN_STATIONS:
+        return 'candidate'
+    if ratios:
+        return 'confirmed' if abs(ratios[0] - 1) <= SPEED_TOLERANCE + 1e-9 else 'candidate'
+    # Mimo svetelnou cast je nahodnych trojic na skutecne moc
+    return 'candidate' if outside and stations < SHOWN_STATIONS + 1 else 'probable'
+
+
+def _raw_path(event):
+    if event.raw_file:
+        return str(event.raw_file.file_path)
+    return str(event.met_file.file_path).replace('_met.fits', '_raws.fits') if event.met_file else None
+
+
+def _measure(event, trajectory, receiver, r):
+    """Ozvena hlavy v nahravce, nebo None."""
+    path = _raw_path(event)
+    timing = path and RecordingTime.objects.filter(
+        name=os.path.basename(path)[:-len('_raws.fits')], correction__isnull=False).first()
+    if not timing or not timing.samples:
+        return None
+    try:
+        cut = cut_out(path, timing.start_ms / 1000 + timing.correction, timing.sample_rate or 96000.0,
+                      timing.samples, r.time)
+    except OSError:
+        return None
+    return cut and measure_head(cut, trajectory, receiver, r)
+
+
+def is_head(head):
+    return head is not None and head.strength > max(HEAD_STRENGTH, HEAD_OVER_NOISE * head.noise)
+
+
+def _find_multibolid(event_ids):
+    """Multibolid, ktery ma s drahou nejvic spolecnych nahravek, aspon dve."""
+    shared = defaultdict(int)
+    for pk in MultiStationEvent.objects.filter(events__in=event_ids).exclude(
+            status='cancelled').values_list('pk', flat=True):
+        shared[pk] += 1
+    best = max(shared, key=lambda pk: (shared[pk], str(pk)), default=None)
+    return best if best and shared[best] >= 2 else None
+
+
+def _to_datetime(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc)
+
+
+def _fingerprint(trajectory, events):
+    text = repr((trajectory.identifier, trajectory.time, trajectory.begin.tolist(), trajectory.end.tolist(),
+                 trajectory.initial_speed, trajectory.average_speed,
+                 sorted((e.pk, e.corrected_start_time.timestamp()) for e in events)))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def save_match(trajectory, reflections, found, places):
+    """Ulozi shodu drahy s nahravkami; nezmenenou znovu nemeri. Vraci jeji stupen."""
+    events = {e.station_id: e for e in Event.objects.filter(
+        pk__in=[pk for pk, _ in found.values()]).select_related('met_file', 'raw_file')}
+    multibolid = _find_multibolid([e.pk for e in events.values()])
+    inputs = _fingerprint(trajectory, events.values())
+    old = GmnMatch.objects.filter(pk=trajectory.identifier).first()
+    if old and old.inputs == inputs:
+        if old.multibolid_id != multibolid:
+            old.multibolid_id = multibolid
+            old.save()
+        return old.grade
+
+    heads = {s: _measure(e, trajectory, places[s], reflections[s]) for s, e in events.items()}
+    measured = sorted((h for h in heads.values() if is_head(h)), key=lambda h: -h.strength / h.noise)
+    used = [reflections[s] for s in events]
+    outside = is_outside(trajectory, used)
+    first = min(r.distance for r in used)
+    result = grade(len(events), outside, [h.ratio for h in measured])
+    info = trajectory.info
+    with transaction.atomic():
+        row, _ = GmnTrajectory.objects.update_or_create(identifier=trajectory.identifier, defaults={
+            'time': _to_datetime(trajectory.time),
+            'begin_latitude': trajectory.latitude, 'begin_longitude': trajectory.longitude,
+            'begin_height': trajectory.begin_height, 'end_latitude': trajectory.end_latitude,
+            'end_longitude': trajectory.end_longitude, 'end_height': trajectory.end_height,
+            'initial_speed': trajectory.initial_speed, 'average_speed': trajectory.average_speed,
+            'length': trajectory.length, 'shower': info['shower'], 'magnitude': info['magnitude'],
+            'duration': info['duration'], 'cameras': info['cameras'], 'convergence': info['convergence'],
+            'fit_error': info['fit_error']})
+        match, _ = GmnMatch.objects.update_or_create(trajectory=row, defaults={
+            'multibolid_id': multibolid, 'grade': result, 'stations': len(events),
+            'speed_ratio': measured[0].ratio if measured else None,
+            'time_shift': measured[0].shift if measured else None, 'outside_optical': outside,
+            'optical_lead': -trajectory.seconds(first) if first < 0 else None, 'inputs': inputs})
+        match.recordings.all().delete()
+        GmnRecording.objects.bulk_create([GmnRecording(
+            match=match, event=e, reflection_time=_to_datetime(reflections[s].time),
+            distance=reflections[s].distance, height=reflections[s].height, azimuth=reflections[s].azimuth,
+            elevation=reflections[s].elevation, strength=h and h.strength, noise=h and h.noise,
+            head_measured=is_head(h), speed_ratio=h.ratio if is_head(h) else None,
+            time_shift=h.shift if is_head(h) else None) for (s, e), h in ((i, heads[i[0]]) for i in events.items())])
+    return result
+
+
+def match_night(night, trajectories, places=None):
+    """Sparuje jednu noc a smaze shody, ktere uz neplati. Vraci pocty."""
+    places = places or receivers()
+    start = datetime(night.year, night.month, night.day, 12, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    recordings = Recordings(start - timedelta(hours=1), end + timedelta(hours=1))
+    places = {s: p for s, p in places.items() if s in recordings.times}
+    computed = [(t, {s: r for s, p in places.items() if (r := reflection(t, p))}) for t in trajectories]
+    computed = [(t, reflections) for t, reflections in computed if len(reflections) >= MIN_STATIONS]
+
+    counts = {'trajectories': len(trajectories), 'reflected': len(computed), 'confirmed': 0, 'probable': 0, 'candidate': 0}
+    kept = []
+    for t, reflections in computed:
+        found = recordings.find(reflections)
+        if len(found) >= MIN_STATIONS:
+            counts[save_match(t, reflections, found, places)] += 1
+            kept.append(t.identifier)
+    # GMN drahy prepocitava, takze stare reseni muze zmizet nebo dostat jine jmeno
+    GmnTrajectory.objects.filter(time__gte=start, time__lt=end).exclude(pk__in=kept).delete()
+
+    three = [(t, r) for t, r in computed if len(r) >= SHOWN_STATIONS]
+    counts['three_stations'] = sum(len(recordings.find(r)) >= SHOWN_STATIONS for _, r in three)
+    by_chance = sum(len(recordings.find(r, 60 * minutes)) >= SHOWN_STATIONS
+                    for _, r in three for minutes in CHANCE_SHIFTS)
+    counts['three_by_chance'] = round(by_chance / len(CHANCE_SHIFTS), 2)
+    return counts
+
+
+# --- ktere noci pocitat ----------------------------------------------------------------
+
+def nights_to_match(now, done):
+    """Poslednich 7 noci, noci po 30 dnech a noci, kde se od posledniho parovani zmenily multibolidy."""
+    today = (now - timedelta(hours=12)).date()
+    nights = [today - timedelta(days=i) for i in range(RECENT_NIGHTS)]
+    oldest = today - timedelta(days=RECENT_NIGHTS)
+    changed = defaultdict(lambda: None)
+    for when, at in MultiStationEvent.objects.filter(
+            changed_at__isnull=False, timestamp__lt=datetime(oldest.year, oldest.month, oldest.day, 12, tzinfo=timezone.utc)
+            + timedelta(days=1)).values_list('timestamp').annotate(Max('changed_at')).order_by('-timestamp'):
+        night = (when - timedelta(hours=12)).date()
+        changed[night] = max(at, changed[night] or at)
+    older = {night for night, at in changed.items()
+             if f'{night}' not in done or at > datetime.fromisoformat(done[f'{night}']['checked_at'])}
+    for name, row in done.items():
+        night = datetime.strptime(name, '%Y-%m-%d').date()
+        checked = datetime.fromisoformat(row['checked_at']).date()
+        if (today - night).days >= FINAL_AFTER > (checked - night).days:
+            older.add(night)
+    return nights + sorted(older - set(nights), reverse=True)
+
+
+def match_recent(budget=2400, now=None):
+    """Sparuje noci, ktere to potrebuji; co se nestihne, zbyde na pristi beh."""
+    now = now or datetime.now(timezone.utc)
+    began = time.monotonic()
+    row, _ = CachedStats.objects.get_or_create(key=NIGHTS_KEY, defaults={'data': {}})
+    files, places, results = list_daily_files(), receivers(), {}
+    if not files:
+        raise RuntimeError('Ve vypisu GMN nejsou zadne denni soubory')
+    for night in nights_to_match(now, row.data):
+        if time.monotonic() - began > budget:
+            break
+        trajectories = load_night(night, files)
+        # Prazdna noc muze znamenat vypadek GMN, starsi shody kvuli ni nemizi
+        if not trajectories:
+            results[f'{night}'] = 'zadne drahy'
+            if (now.date() - night).days <= RECENT_NIGHTS:
+                continue
+            counts = {'trajectories': 0}
+        else:
+            counts = match_night(night, trajectories, places)
+        results[f'{night}'] = counts
+        row.data[f'{night}'] = {**counts, 'checked_at': now.isoformat()}
+        row.save()
+        print(f'GMN {night}: {counts}', flush=True)
+    clean_cache()
+    return results
+
+
+# --- pro API ---------------------------------------------------------------------------
+
+def curve(match, recording, receiver, seconds=1.0, points=41):
+    """Ocekavany posun kmitoctu hlavy kolem odrazu: [[s od odrazu, Hz, videly kamery]]."""
+    row = match.trajectory
+    trajectory = Trajectory(
+        row.identifier, row.time.timestamp(), (row.begin_latitude, row.begin_longitude, row.begin_height),
+        (row.end_latitude, row.end_longitude, row.end_height), row.initial_speed, row.average_speed)
+    times = np.linspace(-seconds, seconds, points)
+    distances = recording.distance + times * row.average_speed
+    shifts = doppler(trajectory, receiver, distances, row.initial_speed)
+    return [[round(float(t), 3), round(float(f), 1), bool(0 <= d <= row.length)]
+            for t, f, d in zip(times, shifts, distances)]

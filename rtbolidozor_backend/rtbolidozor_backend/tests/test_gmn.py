@@ -1,0 +1,200 @@
+"""Parovani s GMN na umelych drahach: geometrie, hledani nahravek, Doppler a API."""
+import os
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import patch
+
+import numpy as np
+from django.test import SimpleTestCase, TestCase
+
+from rtbolidozor_backend import gmn, multibolids
+from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET
+from rtbolidozor_backend.gmn_geometry import (doppler, ecef, height, parse_summary, path_rate, reflection,
+                                              without_duplicates)
+from rtbolidozor_backend.models import (CachedStats, Event, File, GmnMatch, GmnTrajectory, MultiStationEvent,
+                                        Observatory, RecordingTime, Station)
+
+PLACES = {'DDMTREBIC-R4': (49.2071, 15.8759, 350.0), 'FLZ-R0': (50.1274, 12.3526, 447.0),
+          'JHSPILKA-R1': (49.130, 15.001, 500.0), 'ZEBRAK-R5': (49.8737, 13.8964, 400.0)}
+NIGHT = date(2026, 8, 12)
+T0 = datetime(2026, 8, 12, 21, 22, 41, 300000, tzinfo=timezone.utc)
+RATE = 96000
+
+
+def row(identifier='20260812212241_AAAAA', when=T0, begin=(48.061, 8.572, 118.0), end=(47.480, 8.212, 90.0), speed=60.0,
+        shower='PER', cameras=5):
+    """Radek souhrnu GMN, jen se sloupci, ktere se ctou."""
+    q = ['0'] * 86
+    q[0], q[2], q[4] = identifier, when.strftime('%Y-%m-%d %H:%M:%S.%f'), shower
+    q[59], q[61] = str(speed), str(speed - .5)
+    q[63], q[65], q[67] = map(str, begin)
+    q[69], q[71], q[73] = map(str, end)
+    q[75], q[76], q[80], q[81], q[84], q[85] = '0.7', '-1.5', '40', '30', str(cameras), 'XX0001,XX0002'
+    return '; '.join(q)
+
+
+def trajectory(**kwargs):
+    return parse_summary([row(**kwargs)])[0]
+
+
+class GeometryTest(SimpleTestCase):
+    def test_height_is_inverse_of_ecef(self):
+        for h in (0, 90000, 140000):
+            self.assertAlmostEqual(float(height(ecef(49.0, 15.0, h))), h / 1000, places=2)
+
+    def test_reflection_is_where_the_path_does_not_change(self):
+        t = trajectory()
+        for place in PLACES.values():
+            r = reflection(t, place)
+            self.assertLess(abs(float(path_rate(t, place, r.distance))), 1e-6)
+            # Pred odrazem se meteor blizi, takze je kmitocet vyssi
+            before, after = doppler(t, place, [r.distance - 20, r.distance + 20], 60)
+            self.assertGreater(before, 0)
+            self.assertLess(after, 0)
+            self.assertAlmostEqual(r.time, t.time + r.distance / (59.5 if r.distance > 0 else 60) + r.range / 299792.458, places=6)
+
+    def test_summary_is_filtered_and_duplicates_removed(self):
+        lines = ['# header', '', row(), row(identifier='B', when=T0 + timedelta(seconds=.4), cameras=9),
+                 row(identifier='C', when=T0 + timedelta(seconds=5)), row(identifier='far', begin=(35.0, -110.0, 100.0)),
+                 row(identifier='bad').replace('; 60.0;', '; nan;')]
+        found = parse_summary(lines)
+        self.assertEqual([t.identifier for t in found[:3]], ['20260812212241_AAAAA', 'B', 'C'])
+        self.assertEqual([t.identifier for t in without_duplicates(found[:3])], ['B', 'C'])
+        self.assertEqual((found[0].info['shower'], found[0].info['cameras']), ('PER', 5))
+
+    def test_grades(self):
+        for expected, args in (
+                ('candidate', (2, False, [1.0])), ('confirmed', (3, False, [1.05, .7])), ('candidate', (3, False, [.9])),
+                ('probable', (3, False, [])), ('candidate', (3, True, [])), ('probable', (4, True, [])),
+                ('confirmed', (3, True, [1.0]))):
+            self.assertEqual(gmn.grade(*args), expected, args)
+
+
+class MatchTest(TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        for name, (latitude, longitude, altitude) in PLACES.items():
+            observatory = Observatory.objects.create(
+                identifier=name, name=name, location='', latitude=latitude, longitude=longitude, altitude=altitude)
+            Station.objects.create(identifier=name, name=name, observatory=observatory)
+
+    def recording(self, station, t, delay=-1.5, late=0.0, speed_ratio=None, seed=1):
+        """Nahravka, ktera zacne delay sekund pred odrazem; se speed_ratio obsahuje ozvenu hlavy."""
+        r = reflection(t, PLACES[station])
+        start = r.time + late + delay
+        name = f'{datetime.fromtimestamp(start, timezone.utc):%Y%m%d%H%M%S}000_{station}'
+        path = os.path.join(self.root, f'{name}_raws.fits')
+        samples = 5 * RATE
+        if speed_ratio is not None:
+            random = np.random.default_rng(seed)
+            signal = random.normal(0, 1, (samples, 2)) @ np.array([1, 1j])
+            seconds = np.arange(samples) / RATE + start - r.time - late
+            places = r.distance + seconds * t.average_speed * speed_ratio
+            near = abs(seconds) < 1.2
+            shift = np.zeros(samples)
+            shift[near] = doppler(t, PLACES[station], places[near], t.initial_speed * speed_ratio)
+            phase = 2 * np.pi * np.cumsum(GRAVES_OFFSET + shift) / RATE
+            signal += np.where(near & (seconds < 0), .5, 0) * np.exp(1j * phase)
+            with open(path, 'wb') as f:
+                f.write(b' ' * 2880)
+                np.column_stack([signal.real, signal.imag]).astype('>f4').tofile(f)
+        met = File.objects.create(name=f'{name}_met.fits', file_path=path.replace('_raws', '_met'))
+        start_ms = round(start * 1000)
+        RecordingTime.objects.create(name=name, station_id=station, start_ms=start_ms, samples=samples if speed_ratio else 0,
+                                     correction=start - start_ms / 1000, sample_rate=RATE, source='gps')
+        return Event.objects.create(met_file=met, station_id=station, obs_start_time=T0, duration=5, time_source='gps',
+                                    corrected_start_time=datetime.fromtimestamp(start, timezone.utc))
+
+    def test_measured_speed_confirms_match(self):
+        t = trajectory()
+        for i, station in enumerate(('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0')):
+            self.recording(station, t, late=.2, speed_ratio=1.02 if i else 1.03, seed=i)
+        multibolids.recompute(T0 - timedelta(minutes=5), T0 + timedelta(minutes=5))
+        counts = gmn.match_night(NIGHT, [t])
+        self.assertEqual((counts['confirmed'], counts['three_stations'], counts['three_by_chance']), (1, 1, 0))
+        match = GmnMatch.objects.get()
+        self.assertAlmostEqual(match.speed_ratio, 1.02, delta=.025)
+        self.assertAlmostEqual(match.time_shift, .2, delta=.03)
+        self.assertEqual(match.multibolid, MultiStationEvent.objects.get())
+        self.assertEqual(match.recordings.filter(head_measured=True).count(), 3)
+
+        # Podruhe se nemeri znovu, ale zmenena draha ano
+        with patch('rtbolidozor_backend.gmn.measure_head') as measure:
+            gmn.match_night(NIGHT, [t])
+            measure.assert_not_called()
+        wrong = trajectory(speed=75.0)
+        self.assertEqual(gmn.match_night(NIGHT, [wrong])['candidate'], 1)
+        # Kdyz GMN drahu stahne, shoda zmizi
+        gmn.match_night(NIGHT, [trajectory(identifier='other', when=T0 + timedelta(hours=1))])
+        self.assertFalse(GmnTrajectory.objects.exists())
+
+    def test_match_without_head_and_far_recordings(self):
+        t = trajectory()
+        self.recording('DDMTREBIC-R4', t)
+        self.recording('JHSPILKA-R1', t, delay=-3)
+        self.recording('FLZ-R0', t, delay=-4)
+        gmn.match_night(NIGHT, [t])
+        self.assertEqual((GmnMatch.objects.get().grade, GmnMatch.objects.get().stations), ('candidate', 2))
+        self.recording('ZEBRAK-R5', t, delay=-1)
+        gmn.match_night(NIGHT, [t])
+        self.assertEqual((GmnMatch.objects.get().grade, GmnMatch.objects.get().stations), ('probable', 3))
+
+    def test_api_shows_only_good_matches(self):
+        good, weak = trajectory(), trajectory(identifier='weak', when=T0 + timedelta(minutes=10), shower='...')
+        for station in ('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0'):
+            self.recording(station, good)
+        for station in ('DDMTREBIC-R4', 'JHSPILKA-R1'):
+            self.recording(station, weak)
+        multibolids.recompute(T0 - timedelta(minutes=5), T0 + timedelta(minutes=15))
+        gmn.match_night(NIGHT, [good, weak])
+        self.assertEqual(GmnMatch.objects.count(), 2)
+
+        result = self.client.get('/api/v1/gmnMatch/').json()
+        self.assertEqual([m['trajectory']['identifier'] for m in result['results']], [good.identifier])
+        curve = result['results'][0]['recordings'][0]['curve']
+        self.assertEqual(curve[20][0], 0)
+        self.assertLess(abs(curve[20][1]), 20)
+        self.assertEqual(self.client.get('/api/v1/gmnMatch/', {'shower': 'GEM'}).json()['count'], 0)
+        self.assertEqual(self.client.get('/api/v1/gmnMatch/', {'from': 'x'}).status_code, 400)
+
+        with self.assertNumQueries(7):
+            groups = self.client.get('/api/v1/multiStationEvent/?gmn=1').json()['results']
+        self.assertEqual([g['gmn'][0]['trajectory']['shower'] for g in groups], ['PER'])
+        lines = self.client.get('/api/v1/gmnMatch.csv').content.decode().splitlines()
+        self.assertEqual(len(lines), 2 + 3)
+        self.assertIn('CC BY 4.0', lines[0])
+
+    def test_nights(self):
+        now = datetime(2026, 9, 20, 9, tzinfo=timezone.utc)
+        checked = {'checked_at': '2026-08-13T00:00:00+00:00'}
+        done = {'2026-08-12': checked, '2026-08-13': {'checked_at': '2026-09-15T00:00:00+00:00'}}
+        event = MultiStationEvent.objects.create(timestamp=datetime(2026, 9, 1, 2, tzinfo=timezone.utc), changed_at=now)
+        nights = gmn.nights_to_match(now, done)
+        self.assertEqual(nights, [date(2026, 9, 19) - timedelta(days=i) for i in range(7)] + [date(2026, 8, 31), NIGHT])
+        done['2026-08-31'] = {'checked_at': now.isoformat()}
+        self.assertNotIn(date(2026, 8, 31), gmn.nights_to_match(now, done))
+        event.changed_at = now + timedelta(hours=1)
+        event.save()
+        self.assertIn(date(2026, 8, 31), gmn.nights_to_match(now, done))
+
+    def test_download_and_outage(self):
+        t = trajectory()
+        for station in ('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0'):
+            self.recording(station, t)
+        name = 'traj_summary_20260812_solrange_139.0-140.0.txt'
+        pages = {gmn.DAILY_URL: f'<a href="{name}">{name}</a> <a href="traj_summary_latest_daily.txt">x</a>',
+                 gmn.DAILY_URL + name: '# header\n' + row()}
+        now = T0 + timedelta(hours=12)
+        with patch('rtbolidozor_backend.gmn._fetch', side_effect=lambda url, path=None: pages[url]):
+            result = gmn.match_recent(now=now)
+            self.assertEqual(result['2026-08-12']['probable'], 1)
+            self.assertIn('2026-08-12', CachedStats.objects.get(key='gmn_nights').data)
+            # Prazdny soubor shody nesmaze
+            pages[gmn.DAILY_URL + name] = ''
+            gmn.match_recent(now=now)
+            self.assertEqual(GmnMatch.objects.count(), 1)
+            pages[gmn.DAILY_URL] = ''
+            with self.assertRaises(RuntimeError):
+                gmn.match_recent(now=now)

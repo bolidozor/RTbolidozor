@@ -15,7 +15,7 @@ from django_q.models import Schedule
 from rtbolidozor_backend import time_calibration as tc
 from rtbolidozor_backend.models import (CachedStats, ClockReading, ClockSegment, Event, File, Observatory, RecordingTime,
                                         Snapshot, Station, TimeMark, TimeStatistics)
-from rtbolidozor_backend.snapshot_times import OLD_DURATION, fix_old_snapshots, snapshot_time, snapshots_between
+from rtbolidozor_backend.snapshot_times import OLD_DURATION, USUAL_DURATION, fix_old_snapshots, snapshot_time, snapshots_between
 
 T0 = datetime(2026, 8, 12, 18, tzinfo=timezone.utc)
 RATE = 96000
@@ -372,10 +372,10 @@ class SnapshotTimeTest(TestCase):
             for minute in range(-10, 11):
                 when = start + timedelta(minutes=minute)
                 if not fixed:
-                    when += timedelta(seconds=59.904 + station.write_delay - .5)
+                    when += timedelta(seconds=USUAL_DURATION + station.write_delay - .5)
                 Snapshot.objects.create(
                     snap_file=File.objects.create(name=f'{name}{minute}', file_path=f'/{name}{minute}'),
-                    station=station, timestamp=when, duration=59.904 if fixed else OLD_DURATION)
+                    station=station, timestamp=when, duration=USUAL_DURATION if fixed else OLD_DURATION)
         for second in (0, 1, 31, 59):
             asked = start + timedelta(seconds=second)
             columns = {c['station_info']['identifier']: [(s['timestamp'], s['duration']) for s in c['snapshots']]

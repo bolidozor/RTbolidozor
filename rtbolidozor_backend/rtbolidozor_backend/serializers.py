@@ -1,5 +1,6 @@
 from rest_framework import serializers
-from .models import Observatory, Station, BolidozorUser, Snapshot, File, MultiStationEvent, Event, TimeStatistics
+from .models import GmnMatch, GmnRecording, GmnTrajectory, Observatory, Station, BolidozorUser, Snapshot, File, MultiStationEvent, Event, TimeStatistics
+from . import gmn
 from .snapshot_times import shown_time
 
 
@@ -64,12 +65,43 @@ class EventSerializer(serializers.ModelSerializer):
 
 
 
+class GmnTrajectorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GmnTrajectory
+        exclude = ['downloaded_at']
+
+
+class GmnRecordingSerializer(serializers.ModelSerializer):
+    station = serializers.CharField(source='event.station_id')
+    curve = serializers.SerializerMethodField(help_text="Expected Doppler shift of the head: [seconds from the reflection, Hz, inside the optical path]")
+
+    class Meta:
+        model = GmnRecording
+        fields = ['event', 'station', 'reflection_time', 'distance', 'height', 'azimuth', 'elevation',
+                  'head_measured', 'speed_ratio', 'time_shift', 'curve']
+
+    def get_curve(self, recording):
+        observatory = recording.event.station.observatory
+        return gmn.curve(recording.match, recording, gmn.position(observatory))
+
+
+class GmnMatchSerializer(serializers.ModelSerializer):
+    trajectory = GmnTrajectorySerializer()
+    recordings = GmnRecordingSerializer(many=True)
+
+    class Meta:
+        model = GmnMatch
+        fields = ['trajectory', 'multibolid', 'grade', 'stations', 'speed_ratio', 'time_shift', 'outside_optical',
+                  'optical_lead', 'changed_at', 'recordings']
+
+
 class MultiStationEventSerializer(serializers.ModelSerializer):
     events = EventSerializer(many=True)
+    gmn = GmnMatchSerializer(source='shown_gmn_matches', many=True)
 
     class Meta:
         model = MultiStationEvent
-        fields = ['id', 'timestamp', 'status', 'changed_at', 'events']
+        fields = ['id', 'timestamp', 'status', 'changed_at', 'events', 'gmn']
 
 
 class TimeStatisticsSerializer(serializers.ModelSerializer):

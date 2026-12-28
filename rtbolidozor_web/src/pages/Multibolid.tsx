@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { previewUrl, type MultiStationEvent, type Page } from '../lib/api'
 import { formatClock, formatDate, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
 import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import './Multibolid.css'
-import { Icon, Notice, PageHead } from './ui'
+import { Icon, Notice, PageHead, Segmented } from './ui'
+
+const CameraPath = lazy(() => import('./CameraPath'))
 
 function Group({ group }: { group: MultiStationEvent }) {
   const [zoom, setZoom] = useState(false)
@@ -64,6 +66,12 @@ function Group({ group }: { group: MultiStationEvent }) {
         ))}
       </ul>
 
+      {group.gmn?.map((match) => (
+        <Suspense key={match.trajectory.identifier} fallback={<Notice>Loading…</Notice>}>
+          <CameraPath match={match} />
+        </Suspense>
+      ))}
+
       <details>
         <summary>Times and files</summary>
         <table>
@@ -104,11 +112,13 @@ export default function Multibolid() {
   const [params, setParams] = useSearchParams()
   const id = params.get('id')
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1)
-  const query = new URLSearchParams(id ? { id } : { page: String(page) })
+  const withCameras = params.get('gmn') === '1'
+  const filter: Record<string, string> = withCameras ? { gmn: '1' } : {}
+  const query = new URLSearchParams(id ? { id } : { page: String(page), ...filter })
   const { data, loading, error } = useJson<Page<MultiStationEvent>>(`/api/v1/multiStationEvent/?${query}`)
 
   const goTo = (target: number) => {
-    setParams({ page: String(target) })
+    setParams({ page: String(target), ...filter })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   const pagination = (
@@ -127,10 +137,28 @@ export default function Multibolid() {
     <div className="page multibolid-view">
       <PageHead title="Multi-station events">Meteors that several stations heard at the same moment.</PageHead>
       {id && <Link to="/multibolid">Show all multi-station events</Link>}
+      {!id && (
+        <div className="filters">
+          <Segmented
+            label="Show"
+            options={[
+              [false, 'All'],
+              [true, 'Seen by cameras'],
+            ]}
+            value={withCameras}
+            onChange={(only) => setParams(only ? { gmn: '1' } : {})}
+          />
+          {withCameras && (
+            <a href="/api/v1/gmnMatch.csv" className="button" download>
+              Download CSV
+            </a>
+          )}
+        </div>
+      )}
       {loading && !data && <Notice>Loading…</Notice>}
       {error && <Notice error>{error}</Notice>}
       {!loading && data?.results.length === 0 && (
-        <Notice>{id ? 'This event was not found.' : 'No multi-station events yet.'}</Notice>
+        <Notice>{id ? 'This event was not found.' : withCameras ? 'No events seen by cameras yet.' : 'No multi-station events yet.'}</Notice>
       )}
       {data?.results.map((group) => (
         <Group key={group.id} group={group} />

@@ -13,7 +13,7 @@ import pandas as pd
 
 import redis as redis_lib
 from django.db.models import Q
-from . import multibolids
+from . import gmn, multibolids
 from .models import Snapshot, File, Event, Station, MultiStationEvent
 from .snapshot_times import snapshot_time
 from .station_status import mark_active, update_all_stations
@@ -270,6 +270,15 @@ def check_time_calibration(day=None):
                     return result
         time.sleep(60)      # hodinova kalibrace pracuje se stejnymi zaznamy
     return "skipped: calibrate_time is running"
+
+
+def match_gmn():
+    """Kazdych 6 hodin: sparuje posledni noci (a zmenene starsi) s drahami z GMN."""
+    with task_lock('match_gmn', timeout=3600) as acquired:
+        if not acquired:
+            return "skipped: already running"
+        with task_timeout(3300, 'match_gmn'):
+            return gmn.match_recent()
 
 
 def run_meteor_clusterer():

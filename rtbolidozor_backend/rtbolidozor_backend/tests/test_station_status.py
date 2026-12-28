@@ -192,5 +192,5 @@ class ScheduleTest(TestCase):
         config.ready()
         self.assertEqual(sorted(Schedule.objects.values_list('func', flat=True)), sorted(
             f'rtbolidozor_backend.tasks.{name}' for name in
-            ('calibrate_time', 'check_time_calibration', 'file_index', 'run_meteor_clusterer',
+            ('calibrate_time', 'check_time_calibration', 'file_index', 'match_gmn', 'run_meteor_clusterer',
              'updateStationStatus', 'weekly_reindex_and_backfill')))

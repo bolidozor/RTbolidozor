@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { MeteorEvent } from '../src/lib/api'
-import { event, group, observatory, page as pageOf, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
+import { event, gmnMatch, group, observatory, page as pageOf, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
 
 const NAMES = ['OBSUPICE-R6', 'OBSUPICE-R7', 'SVAKOV-R12', 'ZEBRAK-R4', 'NACHODSKO-R5', 'VALMEZ-R1', 'uFLU-R1']
 const PLACES = [
@@ -24,7 +24,7 @@ const events: MeteorEvent[] = Array.from({ length: 40 }, (_, i) => ({
   duration: ((i * 37) % 23) / 10,
 }))
 const groups = [
-  group('11111111-1111-4111-8111-111111111111', events.slice(0, 5)),
+  { ...group('11111111-1111-4111-8111-111111111111', events.slice(0, 5)), gmn: [gmnMatch(events.slice(0, 5), { optical_lead: 0.12 })] },
   group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)),
   group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
 ]

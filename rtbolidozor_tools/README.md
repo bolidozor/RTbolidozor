@@ -13,6 +13,7 @@ Následující tasky běží automaticky přes django-Q worker (`bolidozor-worke
 | `tasks.updateStationStatus` | každých 15 min | Aktualizace stavu stanic (viz níže) |
 | `tasks.calibrate_time` | každou hodinu v :30 | Kalibrace času předchozí hodiny podle GPS značek (viz níže) |
 | `tasks.check_time_calibration` | každou noc | Výpočet celého včerejšího dne znovu a oprava rozdílů |
+| `tasks.match_gmn` | každých 6 hodin | Párování nahrávek s drahami z Global Meteor Network (viz níže) |
 | `tasks.generate_statistics` | každou hodinu | Předgenerování statistik do cache |
 | `tasks.weekly_reindex_and_backfill` | týdně | file_index + backfill parametrů za poslední měsíc |
 
@@ -76,6 +77,31 @@ Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené obdob
 | `cancelled` | po opravě času nezbyly tři stanice, nebo se spojil s jiným (`replaced_by`) |
 
 Noční kontrola ukládá odhad počtu náhodných shod do `CachedStats` pod klíč `multibolid_chance`.
+
+### Párování s GMN
+
+`tasks.match_gmn` stáhne denní tabulky drah z [Global Meteor Network](https://globalmeteornetwork.org/data/)
+(CC BY 4.0, bez klíče) a pro každou dráhu spočte, kdy a odkud dopadne odraz GRAVES ke každé stanici.
+Hledá nahrávky, které začaly 0,3 až 3,2 s před odrazem, a to i mimo dráhu viděnou kamerami: 30 km před
+začátkem a 20 km za koncem, ve výšce 60 až 140 km. V nahrávce pak změří rychlost hlavy podle Dopplera.
+
+| Stupeň | Podmínka |
+|------|-------------|
+| `confirmed` | aspoň tři stanice a rychlost nejsilnější ozvěny do 5 % od GMN |
+| `probable` | aspoň tři stanice, rychlost změřit nejde; mimo dráhu viděnou kamerami aspoň čtyři |
+| `candidate` | ostatní, jen v administraci |
+
+Páruje se jen se zkalibrovanými nahrávkami. Počítá se posledních 7 nocí, noc po 30 dnech ještě jednou
+a noci, ve kterých se změnily multibolidy. Jeden běh trvá nejvýš asi 40 minut, zbytek počká na další.
+Počty shod i odhad náhodných jsou pro každou noc v `CachedStats` pod klíčem `gmn_nights`.
+
+Nadmořská výška stanice se zadává v administraci u observatoře, jinak se počítá se 400 m.
+API: `/api/v1/gmnMatch/` a `/api/v1/gmnMatch.csv` (filtry `from`, `to`, `shower`, `grade`).
+Ruční spuštění:
+
+```bash
+docker exec bolidozor-worker python3 manage.py shell -c "from rtbolidozor_backend.tasks import match_gmn; print(match_gmn())"
+```
 
 ### Oprava začátků starých snímků
 

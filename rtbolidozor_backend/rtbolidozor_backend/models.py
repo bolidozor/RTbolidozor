@@ -38,6 +38,7 @@ class Observatory(models.Model):
     location = models.CharField(max_length=255)
     latitude = models.DecimalField(max_digits=9, decimal_places=6)
     longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    altitude = models.FloatField(null=True, blank=True, help_text="Metres above sea level, for the geometry of meteor paths")
 
 
     def get_stations(self):
@@ -295,3 +296,78 @@ def update_timestamp(sender, instance, action, **kwargs):
             avg_timestamp = sum((event.corrected_start_time or event.obs_start_time).timestamp() for event in events) / events.count()
             instance.timestamp = make_aware(datetime.fromtimestamp(avg_timestamp))
             instance.save()
+
+
+class GmnTrajectory(models.Model):
+    """Meteor path from the Global Meteor Network that at least two of our stations heard. Data: CC BY 4.0."""
+    identifier = models.CharField(max_length=64, primary_key=True)
+    time = models.DateTimeField(db_index=True, help_text="Start of the optical path")
+    begin_latitude = models.FloatField()
+    begin_longitude = models.FloatField()
+    begin_height = models.FloatField(help_text="Kilometres")
+    end_latitude = models.FloatField()
+    end_longitude = models.FloatField()
+    end_height = models.FloatField(help_text="Kilometres")
+    initial_speed = models.FloatField(help_text="Kilometres per second")
+    average_speed = models.FloatField(help_text="Kilometres per second")
+    length = models.FloatField(help_text="Length of the optical path in kilometres")
+    shower = models.CharField(max_length=8, blank=True, help_text="IAU code; empty for sporadic meteors")
+    magnitude = models.FloatField(null=True, blank=True, help_text="Absolute magnitude at the brightest point")
+    duration = models.FloatField(null=True, blank=True)
+    cameras = models.IntegerField()
+    convergence = models.FloatField(null=True, blank=True, help_text="Convergence angle in degrees")
+    fit_error = models.FloatField(null=True, blank=True, help_text="Median error of the fit in arc seconds")
+    downloaded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'GMN trajectory'
+        verbose_name_plural = 'GMN trajectories'
+
+    def __str__(self):
+        return self.identifier
+
+
+class GmnMatch(models.Model):
+    """A GMN trajectory and our recordings of the same meteor."""
+    GRADES = [
+        ('confirmed', 'Confirmed: three stations and the measured speed agrees'),
+        ('probable', 'Probable: three stations at the right time, speed not measurable'),
+        ('candidate', 'Candidate: not shown on the web'),
+    ]
+    trajectory = models.OneToOneField(GmnTrajectory, on_delete=models.CASCADE, primary_key=True, related_name='match')
+    multibolid = models.ForeignKey(MultiStationEvent, on_delete=models.SET_NULL, null=True, blank=True, related_name='gmn_matches')
+    grade = models.CharField(max_length=12, choices=GRADES, db_index=True)
+    stations = models.IntegerField()
+    speed_ratio = models.FloatField(null=True, blank=True, help_text="Speed of the head echo divided by the speed from GMN")
+    time_shift = models.FloatField(null=True, blank=True, help_text="Radio time minus GMN time in seconds, from the head echo")
+    outside_optical = models.BooleanField(default=False, help_text="All reflections lie outside the path seen by the cameras")
+    optical_lead = models.FloatField(null=True, blank=True, help_text="How many seconds before the start of the optical path the first reflection happened")
+    inputs = models.CharField(max_length=64, blank=True, help_text="Fingerprint of the inputs, so that unchanged matches are not measured again")
+    changed_at = models.DateTimeField(auto_now=True, db_index=True)
+
+    class Meta:
+        verbose_name = 'GMN match'
+        verbose_name_plural = 'GMN matches'
+
+    def __str__(self):
+        return f"{self.trajectory_id} ({self.grade})"
+
+
+class GmnRecording(models.Model):
+    """One recording of a matched meteor and the point where GRAVES was reflected to its station."""
+    id = models.BigAutoField(primary_key=True)
+    match = models.ForeignKey(GmnMatch, on_delete=models.CASCADE, related_name='recordings')
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='gmn_recordings')
+    reflection_time = models.DateTimeField(help_text="When the reflection reaches the station according to GMN")
+    distance = models.FloatField(help_text="Kilometres along the path from the start of its optical part")
+    height = models.FloatField(help_text="Kilometres")
+    azimuth = models.FloatField(help_text="Azimuth from GRAVES in degrees")
+    elevation = models.FloatField(help_text="Elevation from GRAVES in degrees")
+    strength = models.FloatField(null=True, blank=True, help_text="Strength of the head echo along the computed curve")
+    noise = models.FloatField(null=True, blank=True, help_text="The same along the mirrored curve, where nothing is")
+    head_measured = models.BooleanField(default=False)
+    speed_ratio = models.FloatField(null=True, blank=True)
+    time_shift = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['match', 'event'], name='unique_gmn_recording')]

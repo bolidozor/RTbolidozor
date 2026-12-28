@@ -36,6 +36,53 @@
     }
   }
 
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .camera-path {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+
+    h4,
+    p,
+    dl,
+    dd {
+      margin: 0;
+    }
+    dl {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      gap: 12px;
+    }
+    dt,
+    .source {
+      font-size: 0.875rem;
+    }
+    dt {
+      color: var(--muted);
+    }
+    dd {
+      font-weight: 600;
+    }
+    .scroll {
+      overflow-x: auto;
+    }
+    td,
+    th {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      padding-right: 16px;
+    }
+  }
+
   summary {
     min-height: 44px;
     display: list-item;
