@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { MeteorEvent } from '../src/lib/api'
-import { event, gmnMatch, group, observatory, page as pageOf, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
+import { event, gmnMatch, group, meteorReport, observatory, page as pageOf, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
 
 const NAMES = ['OBSUPICE-R6', 'OBSUPICE-R7', 'SVAKOV-R12', 'ZEBRAK-R4', 'NACHODSKO-R5', 'VALMEZ-R1', 'uFLU-R1']
 const PLACES = [
@@ -34,7 +34,7 @@ const heard: MeteorEvent[] = events.slice(1, 6).map((event, i) => ({
   duration: [5.2, 3.1, 6.4, 4.4, 2.2][i],
 }))
 const groups = [
-  { ...group('11111111-1111-4111-8111-111111111111', heard), gmn: [gmnMatch(heard, { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true } },
+  { ...group('11111111-1111-4111-8111-111111111111', heard), gmn: [gmnMatch(heard, { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true }, report: REPORT_URL },
   group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)),
   group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
 ]
@@ -57,9 +57,10 @@ export async function mockBackend(page: Page) {
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><path fill="#f2efe9" stroke="#ddd" d="M0 0h256v256H0z"/></svg>',
     }),
   )
-  await page.route(/\/f\.png\?|\/rmob\//, (route) =>
+  await page.route(/\/f\.png\?|\/rmob\/|\.webp/, (route) =>
     route.fulfill({ contentType: 'image/svg+xml', body: PREVIEW }),
   )
+  await page.route(/report\.json/, (route) => route.fulfill({ json: meteorReport(heard, true) }))
   await page.route(/\/api\/v1\//, (route) => {
     const url = new URL(route.request().url())
     const name = url.pathname.split('/')[3]

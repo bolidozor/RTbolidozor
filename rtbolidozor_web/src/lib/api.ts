@@ -50,6 +50,8 @@ export interface MultiStationEvent {
   events: MeteorEvent[]
   metadata?: Metadata
   gmn?: GmnMatch[]
+  /** Address of the MeteorReport. Only when one event is asked for, null until it is made. */
+  report?: string | null
 }
 
 /** Path of a meteor from the Global Meteor Network. Heights in km, speeds in km/s. */

@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { MultiStationEvent } from '../lib/api'
-import { event, gmnMatch, group, observatory, page, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
+import { event, gmnMatch, group, meteorReport, observatory, page, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
 import { mockApi, renderApp } from '../test/render'
 
 // jsdom cannot draw SVG charts; the chart data has its own tests.
@@ -232,6 +232,36 @@ describe('page of a multi-station event', () => {
     const first = screen.getByRole('heading', { level: 3, name: 'Station AAA-R1' }).closest('li')!
     expect(first).toHaveTextContent('Reflection height100.5 km')
     expect(first).toHaveTextContent('Speed from the echo61.1 km/s')
+  })
+
+  it('draws the report, with speeds only when cameras saw the meteor', async () => {
+    const heard = [a, b, event(3, '2026-12-27T10:15:09Z', station('CCC-R1'))]
+    mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: meteorReport(heard) })
+    const { unmount } = renderApp('/multibolid/abc')
+    const report = within(await screen.findByRole('region', { name: 'Report' }))
+    expect(report.getByRole('row', { name: /AAA-R1/ })).toHaveTextContent('+0.0 ms8.76 ± 0.03—8.80 ± 0.03')
+    expect(report.getByRole('row', { name: /BBB-R1/ })).toHaveTextContent('0.62 s, not GPS')
+    expect(report.getByText(/possibly shifted: Station BBB-R1/)).toBeInTheDocument()
+    expect(report.getByText(/No echo of the head was found/)).toBeInTheDocument()
+    expect(report.queryByRole('columnheader', { name: 'Speed' })).not.toBeInTheDocument()
+    const picture = report.getByRole('img', { name: 'Wavelet, Station AAA-R1' })
+    expect(picture.querySelector('image')).toHaveAttribute('href', '/storage/multibolids/2026/12/abc/AAA-R1_w.webp?v=1')
+    const all = () => report.getByRole('img', { name: 'All methods, Station AAA-R1' }).querySelectorAll('path')
+    expect(all()).toHaveLength(2)
+    await userEvent.click(report.getByRole('button', { name: 'I/Q' }))
+    expect(all()).toHaveLength(1)
+    unmount()
+
+    mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: meteorReport(heard, true) })
+    renderApp('/multibolid/abc')
+    expect(await screen.findByRole('row', { name: /AAA-R1.*61.9 km\/s/ })).toBeInTheDocument()
+  })
+
+  it('keeps the page when the report cannot be loaded', async () => {
+    mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: new Error('gone') })
+    renderApp('/multibolid/abc')
+    expect(await screen.findByText(/The report could not be loaded/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Recordings' })).toBeInTheDocument()
   })
 
   it('follows old addresses and merged events', async () => {

@@ -1,3 +1,4 @@
+import type { MeteorReport, ReportStation } from '../lib/report'
 import type {
   DataFile,
   MeteorEvent,
@@ -71,6 +72,35 @@ export function gmnMatch(events: MeteorEvent[], more: Partial<GmnMatch> = {}): G
       }),
     })),
     ...more,
+  }
+}
+
+export const REPORT_URL = '/storage/multibolids/2026/12/abc/report.json?v=1'
+
+/** A report where every next station hears the meteor 20 ms later and the last one hears no head. */
+export function meteorReport(events: MeteorEvent[], cameras = false): MeteorReport {
+  const stations = events.map(({ id, station }, i): ReportStation => {
+    const crossing = 0.6 + 0.02 * i
+    const measurement = (slope: number) => ({
+      slope, error: 30, crossing,
+      points: Array.from({ length: 60 }, (_, k): [number, number] => [crossing - 0.3 + k * 0.0045, slope * (0.3 - k * 0.0045)]),
+    })
+    const heard = i < events.length - 1
+    return {
+      station: station.identifier, name: station.name, event: id, time_source: i === 1 ? 'ntp' : 'gps', time_error: 0.000003,
+      head: heard ? { strength: 60, noise: 8, methods: { spectrogram: measurement(8760), iq: measurement(8800) } } : null,
+      cameras: cameras
+        ? { reflection: crossing, slope: 8330, speed: 61.9, curve: [[crossing - 0.4, 3300, false], [crossing - 0.3, 2500, true], [crossing, 0, true]] }
+        : null,
+      pictures: {
+        begin: crossing - 0.45, end: crossing + 0.25, low: -400, high: 3500,
+        files: { spectrogram: `${station.identifier}_s.webp`, wavelet: `${station.identifier}_w.webp`, iq: `${station.identifier}_i.webp` },
+      },
+    }
+  })
+  return {
+    id: 'abc', made_at: '2026-12-28T10:00:00+00:00', zero: '2026-08-12T00:54:41+00:00', stations,
+    cameras: cameras ? { identifier: '20260812005441_SVviP', speed: 60.3, time_shift: -0.543 } : null,
   }
 }
 

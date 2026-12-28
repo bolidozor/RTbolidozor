@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import GmnMatch, GmnRecording, GmnTrajectory, Observatory, Station, BolidozorUser, Snapshot, File, MultiStationEvent, Event, TimeStatistics
-from . import gmn
+from . import gmn, reports
 from .snapshot_times import shown_time
 
 
@@ -126,6 +126,17 @@ class MultiStationEventSerializer(serializers.ModelSerializer):
     class Meta:
         model = MultiStationEvent
         fields = ['id', 'timestamp', 'status', 'changed_at', 'metadata', 'events', 'gmn']
+
+
+class MultiStationEventDetailSerializer(MultiStationEventSerializer):
+    """Jeden multibolid; jen u nej se na ulozisti hleda report."""
+    report = serializers.SerializerMethodField(help_text="Address of report.json with the measurements, null until it is made")
+
+    class Meta(MultiStationEventSerializer.Meta):
+        fields = MultiStationEventSerializer.Meta.fields + ['report']
+
+    def get_report(self, multibolid):
+        return reports.link(multibolid)
 
 
 class TimeStatisticsSerializer(serializers.ModelSerializer):

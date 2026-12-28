@@ -159,7 +159,7 @@ def grade(stations, outside, ratios):
     return 'candidate' if outside and stations < SHOWN_STATIONS + 1 else 'probable'
 
 
-def _raw_path(event):
+def raw_path(event):
     if event.raw_file:
         return str(event.raw_file.file_path)
     return str(event.met_file.file_path).replace('_met.fits', '_raws.fits') if event.met_file else None
@@ -167,7 +167,7 @@ def _raw_path(event):
 
 def _measure(event, trajectory, receiver, r):
     """Ozvena hlavy v nahravce, nebo None."""
-    path = _raw_path(event)
+    path = raw_path(event)
     timing = path and RecordingTime.objects.filter(
         name=os.path.basename(path)[:-len('_raws.fits')], correction__isnull=False).first()
     if not timing or not timing.samples:

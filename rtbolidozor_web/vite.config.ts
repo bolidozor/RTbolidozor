@@ -13,6 +13,7 @@ export default defineConfig({
       '/api': proxy,
       '/f.png': proxy,
       '/js9': proxy,
+      '/storage': proxy,
       '/ws': { ...proxy, ws: true },
     },
   },

@@ -35,10 +35,10 @@ def _low_pass(taps=129, cutoff=11500):
     return h / h.sum()
 
 
-def cut_out(path, start, sample_rate, samples, when):
+def cut_out(path, start, sample_rate, samples, when, before=CUT_BEFORE, after=CUT_AFTER):
     """(cas prvniho vzorku, I/Q kolem GRAVES s RATE) kolem casu when, nebo None."""
-    first = max(0, int((when - CUT_BEFORE - start) * sample_rate))
-    count = min(samples, int((when + CUT_AFTER - start) * sample_rate)) - first
+    first = max(0, int((when - before - start) * sample_rate))
+    count = min(samples, int((when + after - start) * sample_rate)) - first
     if count < SAMPLE_RATE / 2:
         return None
     signal = read_samples(path, first, count)

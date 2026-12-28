@@ -89,6 +89,22 @@ test('the labels of the timeline stay inside its card', async ({ page }) => {
   }
 })
 
+test('dragging in a picture of the report zooms all of them', async ({ page }) => {
+  await page.goto('/multibolid/11111111-1111-4111-8111-111111111111')
+  const picture = page.getByRole('img', { name: /^All methods/ }).first()
+  await picture.scrollIntoViewIfNeeded()
+  const width = () => picture.locator('image').evaluate((image) => Number(image.getAttribute('width')))
+  const before = await width()
+  const box = (await picture.boundingBox())!
+  await page.mouse.move(box.x + box.width * 0.4, box.y + 80)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.7, box.y + 80)
+  await page.mouse.up()
+  expect(await width()).toBeGreaterThan(before * 2)
+  await page.getByRole('button', { name: 'Show all' }).click()
+  expect(await width()).toBeCloseTo(before)
+})
+
 test('a detection lights up on the map', async ({ page }) => {
   await page.goto('/map')
   await expect(page.getByText('Live', { exact: true })).toBeVisible()

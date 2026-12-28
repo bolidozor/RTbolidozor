@@ -115,6 +115,26 @@ docker exec bolidozor-worker python3 manage.py shell -c "from rtbolidozor_backen
 
 Všechny noci od zvoleného data znovu: `match_gmn(since='2026-10-21')`.
 
+### Reporty multibolidů
+
+`tasks.make_reports` každou půlhodinu připraví balíčky dat pro report na stránce multibolidu, s kamerami i bez
+nich. Každý je ve složce `/storage/multibolids/<rok>/<měsíc>/<id multibolidu>/` (na serveru
+`/storage/bolidozor/multibolids/`): `report.json` s měřením a obrázky spektrogramu, waveletu a I/Q každé
+stanice, dohromady asi 100 KB. Na webu jsou na stejné adrese, dává je nginx serveru, a jsou veřejné.
+
+Ozvěna hlavy se hledá přímo v `raws.fits` bez znalosti dráhy (`head_echo.py`). Měří se sklon poklesu kmitočtu
+a čas, kdy protne nosnou. Rychlost v km/s se počítá jen u meteorů spárovaných s GMN.
+
+Dělají se jen multibolidy ve stavu `precise`, nejdřív nové a změněné, pak historie od nejnovějších. Jeden trvá
+asi 25 s, běží jeden proces s nízkou prioritou. Kam až historie došla, je v `CachedStats` pod klíčem `reports`.
+Smazaný balíček se sám znovu neudělá; ručně:
+
+```bash
+docker exec bolidozor-worker python3 manage.py shell -c "from rtbolidozor_backend.reports import *; print(make(MultiStationEvent.objects.get(pk='<id>')))"
+```
+
+Všechno znovu, například po změně výpočtu: zvýšit `VERSION` v `reports.py` a smazat řádek `reports` v `CachedStats`.
+
 ### Oprava začátků starých snímků
 
 Snímky zaindexované dříve mají jako začátek uložený čas zápisu souboru. Jednorázový příkaz je opraví

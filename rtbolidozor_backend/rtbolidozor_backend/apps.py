@@ -83,5 +83,15 @@ class RtbolidozorBackendConfig(AppConfig):
                 )
                 print("Scheduled: match_gmn (kazdych 6 hodin, poslednich 7 noci)")
 
+            if not Schedule.objects.filter(func='rtbolidozor_backend.tasks.make_reports').exists():
+                Schedule.objects.create(
+                    func='rtbolidozor_backend.tasks.make_reports',
+                    kwargs='{"q_options": {"timeout": 2300}}',
+                    schedule_type=Schedule.MINUTES,
+                    minutes=30,
+                    repeats=-1,
+                )
+                print("Scheduled: make_reports (kazdych 30 minut)")
+
         except Exception as e:
             print(f"Chyba pri registraci scheduled tasku: {e}")

@@ -13,7 +13,7 @@ import pandas as pd
 
 import redis as redis_lib
 from django.db.models import Prefetch, Q
-from . import gmn, multibolids
+from . import gmn, multibolids, reports
 from .annual_profile import annual_profile
 from .models import Snapshot, File, Event, Station, MultiStationEvent
 from .snapshot_times import snapshot_time
@@ -292,6 +292,20 @@ def match_gmn(since=None):
             return "skipped: already running"
         with task_timeout(3300, 'match_gmn'):
             return gmn.match_recent(since=since and date.fromisoformat(since))
+
+
+def make_reports():
+    """Kazdou pulhodinu: balicky pro reporty multibolidu, v jednom procesu s nizkou prioritou."""
+    with task_lock('make_reports', timeout=2400) as acquired:
+        if not acquired:
+            return "skipped: already running"
+        priority = os.getpriority(os.PRIO_PROCESS, 0)
+        try:
+            os.setpriority(os.PRIO_PROCESS, 0, 15)
+            with task_timeout(2100, 'make_reports'):
+                return reports.make_recent()
+        finally:
+            os.setpriority(os.PRIO_PROCESS, 0, priority)    # proces pak dela i jine ulohy
 
 
 def run_meteor_clusterer():

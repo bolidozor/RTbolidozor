@@ -12,6 +12,7 @@ import { GroupStatus, Icon, Notice, PageHead } from './ui'
 
 const CameraPath = lazy(() => import('./CameraPath'))
 const MeteorMap = lazy(() => import('./MeteorMap'))
+const Report = lazy(() => import('./Report'))
 const SideView = lazy(() => import('./SideView'))
 
 type Colors = Record<string, string>
@@ -192,6 +193,7 @@ function Detail({ group }: { group: MultiStationEvent }) {
             </p>
           </section>
         )}
+        {group.report && <Report url={group.report} colors={colors} />}
       </Suspense>
 
       {Object.keys(group.metadata ?? {}).length > 0 && (
