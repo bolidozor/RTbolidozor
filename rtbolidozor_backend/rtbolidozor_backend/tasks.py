@@ -130,7 +130,7 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                     osnap = Snapshot(snap_file=ofile, station_id=ostat.identifier, timestamp=datetime_obj)
                                     ofile.snapshots = osnap
                                 
-                                osnap.timestamp, osnap.duration = snapshot_time(fits.getheader(file, 1), ostat.write_delay)
+                                osnap.timestamp, osnap.duration = snapshot_time(fits.getheader(file, 1), ostat, name)
                                 osnap.save()
                                 # Cas z nazvu souboru, stejne jako v station_status; DATE v hlavicce muze byt chybny
                                 if newest_snapshot is None or datetime_obj > newest_snapshot:

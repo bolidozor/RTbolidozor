@@ -11,29 +11,56 @@ from django.db import transaction
 from django.db.models import Q
 
 from . import station_status
-from .models import CachedStats, Snapshot
-from .station_status import find_station_dirs
+from .models import CachedStats, RecordingTime, Snapshot
+from .station_status import find_station_dirs, parse_file_time
+from .time_calibration import GRID_TOLERANCE_MS, RESTART_JUMP, grid_residual, to_ms
 
 ROW_MS = 16384 / 96     # jeden radek FFT, kdyz ho hlavicka neuvadi
 
 # Drive se misto delky ukladala tato konstanta a jako zacatek cas zapisu
 OLD_DURATION = 60000
 USUAL_DURATION = 351 * ROW_MS / 1000    # [s] minutovy snimek
+DATE_MIDDLE = 0.5                       # [s] DATE je useknute na cele sekundy
+MAX_DISTANCE_MS = 3 * 3600 * 1000       # chod hodin vzorku za tu dobu udela nejvys asi 0,1 s
 PROGRESS_KEY = 'snapshot_time_fix'
 
 
-def snapshot_time(header, write_delay):
-    """(zacatek snimku, delka v sekundach) z hlavicky FITS."""
+def snapshot_time(header, station, name=''):
+    """(zacatek snimku, delka v sekundach) z hlavicky FITS.
+
+    Kdyz jsou hodiny vzorku stanice kolem snimku zkalibrovane, urci zacatek cas z nazvu
+    souboru a oprava, jinak DATE s presnosti asi pul sekundy.
+    """
     written = datetime.strptime(header['DATE'], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
     duration = header['NAXIS2'] * header.get('CDELT2', ROW_MS) / 1000
-    return written - timedelta(seconds=duration + write_delay), duration
+    start = written + timedelta(seconds=DATE_MIDDLE - duration - station.write_delay)
+    calibrated = _calibrated_start(station, parse_file_time(name))
+    if calibrated and abs((calibrated - start).total_seconds()) <= RESTART_JUMP:
+        start = calibrated
+    return start, duration
+
+
+def _calibrated_start(station, when):
+    """Zacatek podle nejblizsiho zkalibrovaneho zaznamu ze stejneho behu radio-observeru, nebo None."""
+    if when is None:
+        return None
+    start_ms = to_ms(when)
+    known = RecordingTime.objects.filter(
+        station=station, source__in=('gps', 'gps_interp', 'ntp'), correction__isnull=False)
+    near = [known.filter(start_ms__range=(start_ms - MAX_DISTANCE_MS, start_ms)).order_by('-start_ms').first(),
+            known.filter(start_ms__range=(start_ms, start_ms + MAX_DISTANCE_MS)).order_by('start_ms').first()]
+    near = [r for r in near if r and abs(grid_residual(start_ms, r.start_ms)) <= GRID_TOLERANCE_MS]
+    if not near:
+        return None
+    nearest = min(near, key=lambda r: abs(r.start_ms - start_ms))
+    return when + timedelta(seconds=nearest.correction)
 
 
 def shown_time(snapshot):
     """(zacatek, delka) pro API. U dosud neopravenych snimku odhad, dokud se neprecte hlavicka."""
     if snapshot.duration != OLD_DURATION or snapshot.timestamp is None:
         return snapshot.timestamp, snapshot.duration
-    shift = USUAL_DURATION + snapshot.station.write_delay
+    shift = USUAL_DURATION + snapshot.station.write_delay - DATE_MIDDLE
     return snapshot.timestamp - timedelta(seconds=shift), USUAL_DURATION
 
 
@@ -74,7 +101,8 @@ def fix_old_snapshots(batch=200, pause=0.2, busy=lambda: False, wait=10, report=
         for snapshot in snapshots:
             try:
                 header = fits.getheader(str(snapshot.snap_file.file_path), 1)
-                snapshot.timestamp, snapshot.duration = snapshot_time(header, snapshot.station.write_delay)
+                snapshot.timestamp, snapshot.duration = snapshot_time(
+                    header, snapshot.station, snapshot.snap_file.name)
                 done.append(snapshot)
             except Exception:
                 pass            # soubor chybi nebo je poskozeny, API dal ukazuje odhad
