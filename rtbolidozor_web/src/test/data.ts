@@ -7,6 +7,7 @@ import type {
   Station,
   StationSnapshots,
   Stats,
+  TimeStatistics,
 } from '../lib/api'
 
 export function station(identifier: string, status = 'active'): Station {
@@ -60,6 +61,24 @@ export function stationSnapshots(at: Station, snapshots: Snapshot[]): StationSna
 }
 
 const range = (length: number, value = (i: number) => i) => Array.from({ length }, (_, i) => value(i))
+
+export function timeStatistics(hour: string, values: Partial<TimeStatistics> = {}): TimeStatistics {
+  return {
+    station: 'AAA-R1',
+    hour,
+    sample_offset: 3.9217,
+    sample_scatter: 0.000003,
+    drift: 1.1,
+    system_offset: -0.012,
+    system_scatter: 0.02,
+    marks: 40,
+    marks_rejected: 0,
+    marks_on_utc: true,
+    recordings: 55,
+    recordings_gps: 55,
+    ...values,
+  }
+}
 
 export const stats: Stats = {
   generated_at: '2026-12-27T00:00:00+00:00',

@@ -53,6 +53,23 @@ export interface StationSnapshots {
   snapshots: Snapshot[]
 }
 
+/** Offsets of both clocks of a station from GPS in one hour, clock minus GPS in seconds. */
+export interface TimeStatistics {
+  station: string
+  hour: string
+  sample_offset: number | null
+  sample_scatter: number | null
+  /** Drift of the sample clock in ppm. */
+  drift: number | null
+  system_offset: number | null
+  system_scatter: number | null
+  marks: number
+  marks_rejected: number
+  marks_on_utc: boolean
+  recordings: number
+  recordings_gps: number
+}
+
 export interface Page<T> {
   count: number
   next: string | null
@@ -106,6 +123,12 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
 
 export const observatoriesUrl = '/api/v1/observatories/'
 export const statsUrl = '/api/v1/stats/'
+
+/** All hours of one station, or without a station the latest hour of each. */
+export function timeStatisticsUrl(station?: string, from?: Date, to?: Date): string {
+  if (!station || !from || !to) return '/api/v1/timeStatistics/'
+  return `/api/v1/timeStatistics/?${new URLSearchParams({ station, from: from.toISOString(), to: to.toISOString() })}`
+}
 
 export function eventsUrl(from: Date, to: Date): string {
   const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), page_size: '1000' })

@@ -1,5 +1,6 @@
 import type { ApexOptions } from 'apexcharts'
-import type { Stats } from './api'
+import type { Stats, TimeStatistics } from './api'
+import { formatOffset, offsetSeries } from './clocks'
 
 export type Period = '5year' | 'year' | 'month'
 
@@ -116,6 +117,22 @@ export function durationChart(stats: Stats): Chart {
 export function frequencyChart(stats: Stats): Chart {
   const { labels, counts } = stats.frequency_hist
   return barChart('frequency', 'Count', labels, counts, SERIES, '90%')
+}
+
+export function offsetChart(rows: TimeStatistics[], key: 'sample_offset' | 'system_offset', name: string): Chart {
+  return {
+    series: [{ name, data: offsetSeries(rows, key) }],
+    options: {
+      ...DARK,
+      chart: { ...DARK.chart, id: key, type: 'line', zoom: { enabled: false } },
+      stroke: { width: 2, curve: 'straight' },
+      markers: { size: rows.length <= 31 ? 3 : 0 },
+      colors: [key === 'sample_offset' ? SERIES : SECOND_SERIES],
+      xaxis: { ...X_AXIS, type: 'datetime', labels: { ...X_AXIS.labels, datetimeUTC: true } },
+      yaxis: { labels: { style: LABELS, formatter: (value) => formatOffset(value) } },
+      tooltip: { theme: 'dark', x: { format: 'yyyy-MM-dd HH:mm' } },
+    },
+  }
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']

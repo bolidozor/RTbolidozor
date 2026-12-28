@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { event, group, observatory, snapshot, station } from '../test/data'
+import { event, group, observatory, snapshot, station, timeStatistics } from '../test/data'
 import { eventsUrl, fitsUrl, previewUrl, snapshotsUrl } from './api'
+import { formatOffset, offsetSeries } from './clocks'
 import { columnShift } from './snapshots'
 import { rmobUrl, sortObservatories, statusClass } from './stations'
 import { formatAge, formatClock, formatDate, formatDateTime, parseUtc, toMinutes } from './time'
@@ -116,6 +117,24 @@ describe('snapshots', () => {
   it('leaves the stack in place when no snapshot covers the time', () => {
     expect(columnShift(stack, time('2026-12-27T12:00'))).toBe(0)
     expect(columnShift([], time('2026-12-27T12:00'))).toBe(0)
+  })
+})
+
+describe('clocks', () => {
+  it('writes offsets in seconds or milliseconds', () => {
+    expect([3.92172, -0.0123, 0, 12.34, 0.0996, null].map(formatOffset)).toEqual([
+      '+3.922 s',
+      '−12 ms',
+      '0 ms',
+      '+12.3 s',
+      '+0.100 s',
+      '—',
+    ])
+  })
+
+  it('breaks the line where hours are missing', () => {
+    const rows = ['10', '11', '14'].map((hour) => timeStatistics(`2026-12-27T${hour}:00:00Z`, { system_offset: 0.01 }))
+    expect(offsetSeries(rows, 'system_offset').map(([, value]) => value)).toEqual([0.01, 0.01, null, 0.01])
   })
 })
 

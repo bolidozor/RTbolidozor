@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { observatoriesUrl, type Observatory } from '../lib/api'
 import { isOnline, rmobUrl, sortObservatories, statusClass } from '../lib/stations'
 import { useJson } from '../lib/useJson'
@@ -24,6 +24,7 @@ function ObservatoryCard({ observatory }: { observatory: Observatory }) {
         {[...observatory.stations].reverse().map(({ identifier, status }) => (
           <li key={identifier}>
             <strong>{identifier}</strong> <span className={`status ${statusClass(status)}`}>{status}</span>
+            {status === 'active' && <Link to={`/clocks?station=${encodeURIComponent(identifier)}`}>Clocks</Link>}
             {status === 'active' && (
               <a href={rmobUrl(identifier)}>
                 <img src={rmobUrl(identifier)} alt={`RMOB chart of ${identifier}`} loading="lazy" />
@@ -65,7 +66,8 @@ export default function Stations() {
   return (
     <div className="page stations">
       <PageHead title="Stations">
-        Observatories of the network and their receivers. Charts show this month’s activity by day and hour.
+        Observatories of the network and their receivers. Charts show this month’s activity by day and hour.{' '}
+        <Link to="/clocks">Accuracy of the station clocks</Link>
       </PageHead>
       {loading && <Notice>Loading…</Notice>}
       {error && <Notice error>{error}</Notice>}

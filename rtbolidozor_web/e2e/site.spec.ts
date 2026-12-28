@@ -11,6 +11,7 @@ const PAGES: [path: string, ready: string][] = [
   ['/snapView?time=2026-12-14T01:30:00', '.frame img'],
   ['/stations', '.receivers'],
   ['/stats', '.apexcharts-series'],
+  ['/clocks', '.apexcharts-series'],
   ['/about', '.prose'],
   ['/contact', '.prose'],
 ]
