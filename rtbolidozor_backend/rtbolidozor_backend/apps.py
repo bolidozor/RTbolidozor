@@ -45,6 +45,10 @@ class RtbolidozorBackendConfig(AppConfig):
                     repeats=-1,
                 )
                 print("Scheduled: updateStationStatus (kazdych 15 minut)")
+            # Starsi databaze maji rucne zalozeny plan po hodine
+            Schedule.objects.filter(
+                func='rtbolidozor_backend.tasks.updateStationStatus', schedule_type=Schedule.HOURLY,
+            ).update(schedule_type=Schedule.MINUTES, minutes=15)
 
             now = datetime.now(timezone.utc)
             # django-q jinak ukonci kazdou ulohu po Q_CLUSTER['timeout']
