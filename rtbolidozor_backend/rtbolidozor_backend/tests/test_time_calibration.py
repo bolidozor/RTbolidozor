@@ -3,16 +3,18 @@ import os
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, patch
 
 import numpy as np
 from astropy.io import fits
+from django.core.management import call_command
 from django.test import TestCase
 from django_q.models import Schedule
 
 from rtbolidozor_backend import time_calibration as tc
-from rtbolidozor_backend.models import (ClockReading, ClockSegment, Event, File, Observatory, RecordingTime,
+from rtbolidozor_backend.models import (CachedStats, ClockReading, ClockSegment, Event, File, Observatory, RecordingTime,
                                         Snapshot, Station, TimeMark, TimeStatistics)
-from rtbolidozor_backend.snapshot_times import OLD_DURATION, fix_old_snapshots, snapshot_time
+from rtbolidozor_backend.snapshot_times import OLD_DURATION, fix_old_snapshots, snapshot_time, snapshots_between
 
 T0 = datetime(2026, 8, 12, 18, tzinfo=timezone.utc)
 RATE = 96000
@@ -301,9 +303,43 @@ class SnapshotTimeTest(TestCase):
                 file = File.objects.create(name=f'{i}_snap.fits', file_path=path)
                 snapshots.append(Snapshot.objects.create(
                     snap_file=file, station=station, timestamp=written, duration=OLD_DURATION))
-            self.assertEqual(fix_old_snapshots(batch=1), {'fixed': 2, 'failed': 1})
-            self.assertEqual(fix_old_snapshots(), {'fixed': 0, 'failed': 1})
+            storage = 'rtbolidozor_backend.snapshot_times.find_station_dirs'
+            with patch(storage, return_value={}), self.assertRaises(RuntimeError):
+                fix_old_snapshots(batch=1)      # nejnovejsi soubor chybi a uloziste je prazdne
+            with patch(storage, return_value={NAME: [root]}):
+                with self.assertRaises(KeyboardInterrupt):
+                    fix_old_snapshots(batch=1, pause=0, busy=Mock(side_effect=[False, False, KeyboardInterrupt]))
+                progress = CachedStats.objects.get(key='snapshot_time_fix').data
+                self.assertEqual((progress['fixed'], progress['failed'], progress['done']), (1, 1, False))
+                # Pocka, az skonci dulezitejsi uloha, a pokracuje dal
+                with patch('rtbolidozor_backend.management.commands.fix_snapshot_times.busy',
+                           side_effect=[True, True, False, False]) as busy, \
+                        patch('rtbolidozor_backend.snapshot_times.time.sleep'):
+                    call_command('fix_snapshot_times')
+                self.assertEqual(busy.call_count, 4)
+                progress = CachedStats.objects.get(key='snapshot_time_fix').data
+                self.assertEqual((progress['fixed'], progress['failed'], progress['done']), (2, 1, True))
         for snapshot in snapshots:
             snapshot.refresh_from_db()
         self.assertEqual(snapshots[0].timestamp, snapshot_time(self.HEADER, .89)[0])
         self.assertEqual(snapshots[2].timestamp, written)
+
+    def test_old_and_fixed_snapshots_line_up(self):
+        observatory = Observatory.objects.create(identifier='OBS', name='OBS', location='', latitude=0, longitude=0)
+        start = datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc)
+        for name, fixed in (('OLD-R1', False), ('NEW-R1', True)):
+            station = Station.objects.create(identifier=name, name=name, observatory=observatory)
+            for minute in range(-10, 11):
+                when = start + timedelta(minutes=minute)
+                if not fixed:
+                    when += timedelta(seconds=59.904 + station.write_delay)
+                Snapshot.objects.create(
+                    snap_file=File.objects.create(name=f'{name}{minute}', file_path=f'/{name}{minute}'),
+                    station=station, timestamp=when, duration=59.904 if fixed else OLD_DURATION)
+        for second in (0, 1, 31, 59):
+            asked = start + timedelta(seconds=second)
+            columns = {c['station_info']['identifier']: [(s['timestamp'], s['duration']) for s in c['snapshots']]
+                       for c in self.client.get(f'/api/v1/snapshots/{asked:%Y-%m-%dT%H:%M:%S}+00:00/').json()}
+            self.assertEqual(len(columns['NEW-R1']), 4)
+            self.assertEqual(columns['OLD-R1'], columns['NEW-R1'])
+        self.assertEqual(len(snapshots_between(start, start)), 2)
