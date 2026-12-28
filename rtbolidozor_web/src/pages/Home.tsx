@@ -88,7 +88,7 @@ export default function Home() {
       {summary && (
         <dl className="figures">
           <div>
-            <dt>detections</dt>
+            <dt>detector records</dt>
             <dd>{summary.total_events.toLocaleString('en')}</dd>
           </div>
           <div>

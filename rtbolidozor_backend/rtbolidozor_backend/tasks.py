@@ -430,6 +430,11 @@ def generate_statistics():
             return _generate_statistics()
 
 
+def complete_years(year_months, current_year):
+    """Skoncene roky, ktere maji detekce v kazdem mesici. year_months: {rok: [pocty za 12 mesicu]}."""
+    return sorted(year for year, counts in year_months.items() if year < current_year and all(counts))
+
+
 def _generate_statistics():
     from django.db.models import Count, Avg, Min, Max
     from django.db.models.functions import TruncDay, TruncWeek, TruncMonth, ExtractHour, ExtractWeek, ExtractYear, ExtractMonth
@@ -517,6 +522,7 @@ def _generate_statistics():
     # ── Annual profile: normalized monthly + weekly patterns ──────────────────
     # For each year: normalize monthly/weekly totals to % of that year's events.
     # Average across all years → removes bias from year-to-year network growth.
+    # Incomplete years are left out, because their missing months would distort the profile.
     year_month_qs = (Event.objects
         .annotate(yr=ExtractYear('obs_start_time'), mo=ExtractMonth('obs_start_time'))
         .values('yr', 'mo')
@@ -539,18 +545,19 @@ def _generate_statistics():
 
     monthly_profiles, weekly_profiles = [], []
     monthly_abs_acc, weekly_abs_acc = [0] * 12, [0] * 52
-    for yr, counts in year_month_map.items():
+    profile_years = [yr for yr in complete_years(year_month_map, now.year) if sum(year_month_map[yr]) >= 100]
+    for yr in profile_years:
+        counts = year_month_map[yr]
         total = sum(counts)
-        if total >= 100:
-            monthly_profiles.append([c / total * 100 for c in counts])
-            for i in range(12):
-                monthly_abs_acc[i] += counts[i]
-    for yr, counts in year_week_map.items():
+        monthly_profiles.append([c / total * 100 for c in counts])
+        for i in range(12):
+            monthly_abs_acc[i] += counts[i]
+
+        counts = year_week_map[yr]
         total = sum(counts[1:53])
-        if total >= 100:
-            weekly_profiles.append([counts[w] / total * 100 for w in range(1, 53)])
-            for i in range(52):
-                weekly_abs_acc[i] += counts[i + 1]
+        weekly_profiles.append([counts[w] / total * 100 for w in range(1, 53)])
+        for i in range(52):
+            weekly_abs_acc[i] += counts[i + 1]
 
     n_m = len(monthly_profiles) or 1
     n_w = len(weekly_profiles) or 1
@@ -682,7 +689,8 @@ def _generate_statistics():
             'weekly_norm':  annual_weekly_norm,
             'monthly_abs':  annual_monthly_abs,
             'weekly_abs':   annual_weekly_abs,
-            'n_years': len(monthly_profiles),
+            'n_years': len(profile_years),
+            'complete_years': profile_years,
         },
         'hourly_year':  hourly_year,
         'hourly_month': hourly_month,

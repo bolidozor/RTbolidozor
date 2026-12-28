@@ -31,6 +31,13 @@ function Figure({ label, value }: { label: string; value: string }) {
   )
 }
 
+function profileNote({ n_years, complete_years: years }: Stats['annual_profile']): string {
+  // Statistics made by an older backend also count incomplete years.
+  if (!years) return `All stations${n_years ? `, average of ${n_years} years` : ''}`
+  if (!years.length) return 'No complete year in the database yet'
+  return `All stations, average of complete years: ${years.join(', ')}`
+}
+
 interface ChartCardProps {
   title: string
   note?: string
@@ -71,7 +78,7 @@ function StatsContent({ stats }: { stats: Stats }) {
   return (
     <>
       <dl className="figures">
-        <Figure label="detections" value={summary.total_events.toLocaleString('en')} />
+        <Figure label="detector records" value={summary.total_events.toLocaleString('en')} />
         <Figure label="multi-station events" value={summary.total_multibolid.toLocaleString('en')} />
         <Figure label={`active stations, ${PERIODS[period].span}`} value={String(summary[`active_stations_${period}`])} />
         <Figure label="average duration" value={summary.avg_duration ? `${summary.avg_duration.toFixed(2)} s` : '—'} />
@@ -112,16 +119,16 @@ function StatsContent({ stats }: { stats: Stats }) {
           chart={charts.hourly}
           height={240}
         />
-        <ChartCard title="Busiest stations" note="All detections since the start" chart={charts.stations} height={240} />
+        <ChartCard title="Busiest stations" note="All records in the database, not adjusted for how long a station has run" chart={charts.stations} height={240} />
         <ChartCard
           title="Activity through the year"
-          note={`All stations${profile.n_years ? `, average of ${profile.n_years} years` : ''}`}
+          note={profileNote(profile)}
           chart={charts.annual}
           type="line"
           height={260}
           full
         />
-        <ChartCard title="Duration" note="All detections, logarithmic scale" chart={charts.duration} height={240} />
+        <ChartCard title="Duration" note="Detections up to 10 s, logarithmic scale" chart={charts.duration} height={240} />
         <ChartCard title="Peak frequency" note="All detections" chart={charts.frequency} height={240} />
       </div>
     </>

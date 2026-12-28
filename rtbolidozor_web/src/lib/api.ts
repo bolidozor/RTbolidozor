@@ -149,6 +149,7 @@ export interface Stats {
     monthly_abs: number[]
     weekly_abs: number[]
     n_years: number
+    complete_years?: number[]
   }
   hourly_year: CountsByStation
   hourly_month: CountsByStation
