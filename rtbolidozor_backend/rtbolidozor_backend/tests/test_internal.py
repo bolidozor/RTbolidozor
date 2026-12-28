@@ -169,6 +169,24 @@ class DaysTest(TestCase):
         self.assertEqual(self.next, [])
 
 
+class WeeklyTest(OwnRedis, TestCase):
+    def test_queues_a_month_day_by_day_only_once(self):
+        self.assertIn('in the queue', tasks.weekly_reindex_and_backfill())
+        self.assertIn('skipped', tasks.weekly_reindex_and_backfill())
+        task = OrmQ.objects.get().task
+        first, last = (datetime.fromisoformat(task['kwargs'][name]) for name in ('day', 'last'))
+        self.assertEqual((last - first).days, 29)
+        self.assertEqual((task['func'], task['timeout']), ('rtbolidozor_backend.jobs.index_days', 3500))
+
+        with patch.object(tasks, '_file_index', return_value='indexed') as index, \
+                patch.object(tasks, 'backfill_params', return_value='filled') as fill:
+            self.assertEqual(jobs.index_days(**task['kwargs']), 'indexed; filled')
+        start = first.replace(tzinfo=timezone.utc)
+        index.assert_called_once_with(date_from=start, date_to=start)
+        fill.assert_called_once_with(date_from=start, date_to=start + timedelta(days=1))
+        self.assertIn(f'{(first + timedelta(days=1)).date()}', [row.kwargs()['day'] for row in OrmQ.objects.all()])
+
+
 class StopInTaskTest(OwnRedis, SimpleTestCase):
     def test_stops_a_task_that_swallows_exceptions_and_releases_its_lock(self):
         def work():

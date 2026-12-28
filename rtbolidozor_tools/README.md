@@ -15,7 +15,7 @@ Následující tasky běží automaticky přes django-Q worker (`bolidozor-worke
 | `tasks.check_time_calibration` | každou noc | Výpočet celého včerejšího dne znovu a oprava rozdílů |
 | `tasks.match_gmn` | každých 6 hodin | Párování nahrávek s drahami z Global Meteor Network (viz níže) |
 | `tasks.generate_statistics` | každou hodinu | Předgenerování statistik do cache |
-| `tasks.weekly_reindex_and_backfill` | týdně | file_index + backfill parametrů za poslední měsíc |
+| `tasks.weekly_reindex_and_backfill` | týdně | Zařadí `jobs.index_days`: indexace a doplnění parametrů za posledních 30 dní, každý den jako vlastní úloha |
 
 Každý task je chráněn Redis zámkem — pokud ještě běží předchozí instance, nová se přeskočí.
 

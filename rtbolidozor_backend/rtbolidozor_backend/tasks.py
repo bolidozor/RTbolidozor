@@ -445,22 +445,17 @@ def backfill_params(date_from=None, date_to=None):
 
 
 def weekly_reindex_and_backfill():
-    """Jednou tydne: file_index mesic dozadu + backfill chybejicich parametru."""
-    with task_lock('weekly_reindex_and_backfill', timeout=4 * 3600) as acquired:
-        if not acquired:
-            print("weekly_reindex_and_backfill: jiz bezi, preskakuji")
-            return "skipped: already running"
-        with task_timeout(10800, 'weekly_reindex_and_backfill'):
-            now = datetime.now(timezone.utc)
-            month_ago = now - timedelta(days=30)
+    """Jednou tydne: poslednich 30 dni znovu zaindexuje a doplni chybejici parametry, kazdy den jako vlastni uloha.
 
-            print(f"Weekly reindex: {month_ago.date()} – {now.date()}")
-            _file_index(date_from=month_ago, date_to=now)
-
-            print("Weekly backfill params...")
-            result = backfill_params(date_from=month_ago, date_to=now)
-
-            return f"weekly_reindex_and_backfill done: {result}"
+    Ulohu delsi nez Q_CLUSTER['retry'] by django-q spustil podruhe.
+    """
+    from . import jobs
+    if jobs.is_active('index_days'):
+        return "skipped: index_days is already running"
+    today = datetime.now(timezone.utc).date()
+    first, last = today - timedelta(days=30), today - timedelta(days=1)
+    jobs.enqueue('index_days', 'schedule', day=f'{first}', last=f'{last}', by='schedule')
+    return f"index_days {first} - {last} in the queue"
 
 
 def generate_statistics():

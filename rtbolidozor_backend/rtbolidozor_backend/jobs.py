@@ -39,7 +39,8 @@ def _index(start, end):
         if not acquired:
             raise RuntimeError('Another indexing of older days is running')
         with tasks.task_timeout(3300, 'index_days'):
-            return tasks._file_index(date_from=start, date_to=start)
+            indexed = tasks._file_index(date_from=start, date_to=start)
+            return f'{indexed}; {tasks.backfill_params(date_from=start, date_to=end)}'
 
 
 def _regroup(start, end):
@@ -137,7 +138,7 @@ JOBS = {job.func: job for job in (
     Job('match_gmn', 'Match with GMN', 'Pairs recordings with meteor paths from the cameras.', 3500, MatchForm),
     Job('make_reports', 'Make reports', 'Missing and changed reports of multibolids, newest first.', 2300, ReportsForm),
     Job('generate_statistics', 'Update statistics', 'Numbers for the Statistics page.', 1900),
-    Job('index_days', 'Index older days', 'Goes through the storage day by day.', 3500, DaysForm),
+    Job('index_days', 'Index older days', 'Goes through the storage day by day, and fills in missing durations.', 3500, DaysForm),
     Job('calibrate_days', 'Recompute times and multibolids', 'Calibrates each day from scratch and groups its events again.',
         3550, DaysForm),
     Job('regroup_days', 'Regroup multibolids', 'Groups events of each day again, with the times they have.', 1800, DaysForm),
