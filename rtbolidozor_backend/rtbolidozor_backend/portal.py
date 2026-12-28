@@ -1,9 +1,9 @@
-"""/internal/: tasks of the server and tables of the data, for administrators only."""
+"""/portal/: tables of the data for everybody who is signed in, and tasks of the server for administrators."""
 import functools
 from datetime import datetime, timedelta, timezone
 
-from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.db import OperationalError, connection, transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -14,19 +14,18 @@ from django_q.conf import Conf
 from django_q.models import OrmQ, Schedule, Task
 
 from . import jobs, worker_state
-from .internal_tables import TABLES
+from .portal_tables import TABLES
 
 
-def administrators_only(view):
-    """Anybody can make an account with GitHub, so being signed in is not enough."""
+def staff_only(view):
+    """Anybody can make an account with GitHub, so being signed in is not enough for the tasks."""
     @never_cache
+    @login_required
     @functools.wraps(view)
     def wrapper(request, *args, **kwargs):
-        if request.user.is_active and request.user.is_superuser:
+        if request.user.is_staff:
             return view(request, *args, **kwargs)
-        return render(request, 'internal/sign_in.html', {
-            'github': bool(settings.GITHUB_CLIENT_ID), 'next': request.path if request.method == 'GET' else '/internal/',
-        }, status=403)
+        return render(request, 'portal/staff_only.html', status=403)
     return wrapper
 
 
@@ -75,7 +74,7 @@ def _live_context():
         schedules.append({'title': jobs.title(schedule.func), 'every': every, 'next': schedule.next_run})
     recent = [{'id': task.pk, 'title': jobs.title(task.func), 'stopped': task.stopped, 'success': task.success,
                'origin': _origin(task.group), 'parameters': worker_state.describe(task.args, task.kwargs),
-               'result': _short(task.result), 'stopped_by_hand': str(task.result).startswith(worker_state.STOPPED)} for task in Task.objects.order_by('-stopped')[:15]]
+               'result': _short(task.result), 'stopped_by_hand': str(task.result).startswith('Stopped ')} for task in Task.objects.order_by('-stopped')[:15]]
     return {'now': now, 'state': state, 'workers': Conf.WORKERS, 'waiting': _queue(state, now), 'schedules': schedules,
             'running': sorted(running, key=lambda task: task['started']), 'manual': manual, 'recent': recent,
             'locks': (state or {}).get('locks', [])}
@@ -98,20 +97,20 @@ def _short(result):
 def _jobs_page(request, name=None, form=None, status=200):
     startable = [{'job': job, 'form': form if key == name else job.form(prefix=key), 'open': key == name}
                  for key, job in jobs.JOBS.items() if job.startable]
-    return render(request, 'internal/jobs.html', {**_live_context(), 'jobs': startable, 'tables': TABLES}, status=status)
+    return render(request, 'portal/jobs.html', {**_live_context(), 'jobs': startable, 'tables': TABLES}, status=status)
 
 
-@administrators_only
+@staff_only
 def jobs_page(request):
     return _jobs_page(request)
 
 
-@administrators_only
+@staff_only
 def live(request):
-    return render(request, 'internal/live.html', _live_context())
+    return render(request, 'portal/live.html', _live_context())
 
 
-@administrators_only
+@staff_only
 @require_POST
 def start(request, name):
     job = jobs.JOBS.get(name)
@@ -124,10 +123,10 @@ def start(request, name):
         return _jobs_page(request, name, form, status=400)
     jobs.enqueue(name, request.user.username, **form.parameters(request.user.username))
     messages.success(request, f'{job.title}: in the queue.')
-    return redirect('internal')
+    return redirect('tasks')
 
 
-@administrators_only
+@staff_only
 @require_POST
 def stop(request):
     kind, identifier = request.POST.get('kind'), request.POST.get('id', '')
@@ -135,7 +134,7 @@ def stop(request):
     if kind == 'process' and any(process['key'] == identifier for process in state['manual']):
         worker_state.request_stop('process', identifier, request.user.username)
         messages.success(request, 'The process was asked to end. If it does not within 20 seconds, it will be killed.')
-        return redirect('internal')
+        return redirect('tasks')
     if kind == 'task':
         rows = [row for row in OrmQ.objects.all() if row.task_id() == identifier]
         is_running = any(task['id'] == identifier for task in state['running'])
@@ -146,12 +145,12 @@ def stop(request):
                 row.delete()        # or django-q would start it again in an hour
             messages.success(request, 'The task was asked to end. If it does not within 20 seconds, it will be killed.'
                              if is_running else 'The task was removed from the queue.')
-            return redirect('internal')
+            return redirect('tasks')
     messages.warning(request, 'It has already ended.')
-    return redirect('internal')
+    return redirect('tasks')
 
 
-@administrators_only
+@staff_only
 @require_POST
 def retry(request):
     """Starts now a task that waits for its next attempt."""
@@ -164,30 +163,33 @@ def retry(request):
             break
     else:
         messages.warning(request, 'It is not waiting any more.')
-    return redirect('internal')
+    return redirect('tasks')
 
 
-@administrators_only
+@staff_only
 def task(request, pk):
     row = get_object_or_404(Task, pk=pk)
-    return render(request, 'internal/task.html', {
+    return render(request, 'portal/task.html', {
         'task': row, 'title': jobs.title(row.func), 'origin': _origin(row.group), 'tables': TABLES,
         'parameters': worker_state.describe(row.args, row.kwargs)})
 
 
-@administrators_only
+@never_cache
+@login_required
 def table(request, name):
     source = TABLES.get(name)
     if not source:
         raise Http404
+    if source.staff_only and not request.user.is_staff:
+        return render(request, 'portal/staff_only.html', status=403)
     context = {'table': source, 'name': name, 'tables': TABLES}
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("SET LOCAL statement_timeout = '10s'")
-            context |= source.page(request.GET)
+            context |= source.page(request.GET, request.user)
     except OperationalError as e:
         if getattr(e.__cause__, 'sqlstate', '') != '57014':      # query_canceled
             raise
         context |= {'form': source.form(request.GET), 'too_slow': True}
-    return render(request, 'internal/table.html', context, status=503 if context.get('too_slow') else 200)
+    return render(request, 'portal/table.html', context, status=503 if context.get('too_slow') else 200)

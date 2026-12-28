@@ -1,4 +1,4 @@
-{% extends "internal/base.html" %}
+{% extends "portal/base.html" %}
 {% block page %}
 <h1>{{ table.title }}</h1>
 <p class="help">{% if count %}{{ count|capfirst }}. {% endif %}{{ table.note }}</p>
@@ -8,7 +8,7 @@
 {% if too_slow %}<p class="warning">The database did not find the rows within 10 seconds. Choose a shorter period or another station.</p>
 {% elif rows %}
 <div class="wide"><table>
-<thead><tr>{% for column in table.columns %}<th{% if column.number %} class="number"{% endif %}>{{ column.label }}</th>{% endfor %}</tr></thead>
+<thead><tr>{% for column in columns %}<th{% if column.number %} class="number"{% endif %}>{{ column.label }}</th>{% endfor %}</tr></thead>
 <tbody>{% for row in rows %}<tr>{% for cell in row %}<td class="{% if cell.number %}number{% else %}time{% endif %}">{% if cell.link %}<a href="{{ cell.link }}">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div>
 {% elif not form.errors %}<p class="empty">No rows.</p>{% endif %}

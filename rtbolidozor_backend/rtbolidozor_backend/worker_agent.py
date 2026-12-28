@@ -1,4 +1,4 @@
-"""The part of `manage.py worker` that reports to /internal/ and ends tasks and processes."""
+"""The part of `manage.py worker` that reports to the Tasks page and ends tasks and processes."""
 import json
 import os
 import signal

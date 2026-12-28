@@ -2,8 +2,9 @@
 {% load socialaccount %}
 {% block content %}
 {% if not user.is_authenticated %}
-<h1>Station managers</h1>
-<p>People who look after a Bolidozor station can see its state here, edit it and get an e-mail when it stops working.</p>
+<h1>Sign in</h1>
+<p>With an account you can browse all data of the network. People who look after a Bolidozor station can also see its
+  state here, edit it and get an e-mail when it stops working.</p>
 {% if configured %}
 <form method="post" action="{% provider_login_url 'github' next=next %}">{% csrf_token %}<button>Sign in with GitHub</button></form>
 <p class="help">A new account cannot change anything until an administrator assigns a station to it.
@@ -11,6 +12,7 @@
 {% else %}
 <p>Signing in with GitHub is not set up yet.</p>
 {% endif %}
+<p class="help">Administrators can also <a href="{% url 'admin:login' %}?next={{ next|default:'/portal/'|urlencode }}">sign in with a password</a>.</p>
 {% else %}
 <h1>My stations</h1>
 {% if stations %}

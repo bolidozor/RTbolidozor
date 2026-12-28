@@ -1,7 +1,7 @@
 """What the worker container is doing, kept in Redis, because the web runs in another container.
 
 Every task announces itself here when it starts. `manage.py worker` checks that the processes really exist, publishes
-them for /internal/ and ends the ones that somebody asked to end.
+them for the Tasks page and ends the ones that somebody asked to end.
 """
 import json
 import os
@@ -49,7 +49,7 @@ def describe(args, kwargs):
     return text if len(text) <= 300 else text[:300] + '…'
 
 
-STOPPED = 'Stopped in /internal/'
+STOPPED = 'Stopped on the Tasks page'
 
 
 def request_stop(kind, identifier, username):

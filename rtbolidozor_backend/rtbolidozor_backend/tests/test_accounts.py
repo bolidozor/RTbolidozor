@@ -31,7 +31,7 @@ class Base(TestCase):
 @override_settings(SOCIALACCOUNT_PROVIDERS=GITHUB, GITHUB_CLIENT_ID='id')
 class GitHubSignInTest(Base):
     def github(self, uid=7, login='petr', email='petr@example.org', verified=True, process='login', state=None):
-        start = self.client.post(f'/account/github/login/?process={process}', **HOST)
+        start = self.client.post(f'/portal/account/github/login/?process={process}', **HOST)
         query = parse_qs(urlparse(start['Location']).query)
         self.assertEqual(query['redirect_uri'], ['https://rtbolidozor.astro.cz/account/github/login/callback/'])
         self.assertEqual(query['scope'], ['user:email'])
@@ -55,15 +55,15 @@ class GitHubSignInTest(Base):
         return pk and BolidozorUser.objects.get(pk=pk)
 
     def test_new_account_can_do_nothing(self):
-        self.assertRedirects(self.github(), '/account/', fetch_redirect_response=False)
+        self.assertRedirects(self.github(), '/portal/', fetch_redirect_response=False)
         user = self.signed_in()
         self.assertEqual((user.username, user.email), ('petr', 'petr@example.org'))
         self.assertFalse(user.is_staff or user.is_superuser or user.has_usable_password())
         self.assertFalse(user.get_all_permissions())
-        self.assertContains(self.client.get('/account/'), 'No station is assigned')
+        self.assertContains(self.client.get('/portal/account/'), 'No station is assigned')
         for station in 'AB':
-            self.assertEqual(self.client.post(f'/account/station/{station}/', {'name': 'x'}).status_code, 404)
-        self.assertEqual(self.client.get('/admin/').status_code, 302)
+            self.assertEqual(self.client.post(f'/portal/account/station/{station}/', {'name': 'x'}).status_code, 404)
+        self.assertEqual(self.client.get('/portal/admin/').status_code, 302)
 
     def test_same_person_comes_back_and_address_follows(self):
         self.github()
@@ -77,7 +77,7 @@ class GitHubSignInTest(Base):
         root = BolidozorUser.objects.create_superuser('petr', 'root@example.org', 'heslo')
         self.github(email='root@example.org')
         self.assertIsNone(self.signed_in())
-        self.assertContains(self.client.get('/account/'), 'already is an account')
+        self.assertContains(self.client.get('/portal/account/'), 'already is an account')
         self.github()
         self.assertNotIn(self.signed_in(), (None, root))
         self.assertNotEqual(self.signed_in().username, 'petr')
@@ -93,15 +93,15 @@ class GitHubSignInTest(Base):
     def test_admin_connects_github(self):
         root = BolidozorUser.objects.create_superuser('root', 'root@example.org', 'heslo')
         self.client.force_login(root, 'django.contrib.auth.backends.ModelBackend')
-        self.assertContains(self.client.get('/account/'), 'Connect GitHub')
-        self.assertRedirects(self.github(process='connect'), '/account/', fetch_redirect_response=False)
+        self.assertContains(self.client.get('/portal/account/'), 'Connect GitHub')
+        self.assertRedirects(self.github(process='connect'), '/portal/account/', fetch_redirect_response=False)
         self.client.logout()
         self.github()
         self.assertEqual(self.signed_in(), root)
         self.assertEqual(self.signed_in().email, 'root@example.org')
 
     def test_only_github_opens_an_account(self):
-        for url in ('/account/signup/', '/account/password/reset/'):
+        for url in ('/portal/account/signup/', '/portal/account/password/reset/'):
             self.assertEqual(self.client.get(url).status_code, 404, url)
         data = {'username': 'x', 'password': 'dlouhe-heslo-1', 'email': 'x@example.org'}
         self.assertEqual(self.client.post('/api/v1/users/', data).status_code, 403)
@@ -119,13 +119,13 @@ class StationPagesTest(Base):
 
     def save(self, station='A', **changes):
         data = {'name': 'A', 'location': 'x', 'metadata': 'null', 'mode': 'automatic', **changes}
-        response = self.client.post(f'/account/station/{station}/', data)
+        response = self.client.post(f'/portal/account/station/{station}/', data)
         self.a.refresh_from_db()
         return response
 
     def test_manager_edits_only_own_stations(self):
-        self.assertContains(self.client.get('/account/'), '/account/station/A/')
-        self.assertNotContains(self.client.get('/account/'), '/account/station/B/')
+        self.assertContains(self.client.get('/portal/account/'), '/portal/account/station/A/')
+        self.assertNotContains(self.client.get('/portal/account/'), '/portal/account/station/B/')
         self.assertEqual(self.save(name='Nová', metadata='{"anténa": "yagi"}').status_code, 302)
         self.assertEqual((self.a.name, self.a.metadata, self.a.status), ('Nová', {'anténa': 'yagi'}, 'active'))
         self.assertEqual(self.save('B', name='cizi').status_code, 404)
@@ -162,8 +162,8 @@ class StationPagesTest(Base):
 
     def test_anonymous_is_sent_to_sign_in(self):
         self.client.logout()
-        self.assertRedirects(self.client.get('/account/station/A/'), '/account/?next=/account/station/A/')
-        self.assertEqual(self.client.post('/account/settings/').status_code, 302)
+        self.assertRedirects(self.client.get('/portal/account/station/A/'), '/portal/account/?next=/portal/account/station/A/')
+        self.assertEqual(self.client.post('/portal/account/settings/').status_code, 302)
 
     def test_managers_are_not_public(self):
         self.client.logout()
@@ -209,7 +209,7 @@ class AlertTest(Base):
         self.check('active', 0)
         self.check('error', 1)
         self.assertEqual(sorted(m.to for m in mail.outbox), [['jana@example.org'], ['petr@example.org']])
-        self.assertIn('https://rtbolidozor.astro.cz/account/station/A/', mail.outbox[0].body)
+        self.assertIn('https://rtbolidozor.astro.cz/portal/account/station/A/', mail.outbox[0].body)
 
     def test_unsubscribe(self, _):
         self.check('active', 0)
@@ -261,7 +261,7 @@ class AnnouncementTest(Base):
         self.addCleanup(patcher.stop)
 
     def create(self, *stations):
-        response = self.client.post('/admin/rtbolidozor_backend/announcement/add/',
+        response = self.client.post('/portal/admin/rtbolidozor_backend/announcement/add/',
                                     {'subject': 'Údržba', 'body': 'Zítra & pozítří', 'stations': stations})
         return response['Location']
 
@@ -306,4 +306,4 @@ class AnnouncementTest(Base):
     def test_admin_pages(self):
         for url in ('bolidozoruser/', f'bolidozoruser/{self.petr.pk}/change/', 'bolidozoruser/add/',
                     'station/', 'station/A/change/', 'announcement/'):
-            self.assertEqual(self.client.get(f'/admin/rtbolidozor_backend/{url}').status_code, 200, url)
+            self.assertEqual(self.client.get(f'/portal/admin/rtbolidozor_backend/{url}').status_code, 200, url)

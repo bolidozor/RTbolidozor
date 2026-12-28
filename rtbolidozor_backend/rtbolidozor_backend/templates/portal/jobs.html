@@ -1,14 +1,14 @@
-{% extends "internal/base.html" %}
+{% extends "portal/base.html" %}
 {% block page %}
 <h1>Tasks</h1>
 <p class="help" id="status" role="status">Updated {{ now|date:"H:i:s" }} UTC</p>
 <div class="columns">
-<div id="live">{% include "internal/live.html" %}</div>
+<div id="live">{% include "portal/live.html" %}</div>
 <section>
 <h2>Start a task</h2>
 {% for item in jobs %}
 <details{% if item.open %} open{% endif %}><summary>{{ item.job.title }}</summary>
-<form method="post" action="{% url 'internal_start' item.job.func %}">{% csrf_token %}
+<form method="post" action="{% url 'tasks_start' item.job.func %}">{% csrf_token %}
 <p class="help">{{ item.job.description }}</p>
 {{ item.form.non_field_errors }}
 {% for field in item.form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
@@ -28,8 +28,8 @@ async function refresh() {
   // A replaced button would lose the click that is just happening
   if (!document.hidden && !live.matches(':active')) {
     try {
-      const response = await fetch('{% url "internal_live" %}', {signal: AbortSignal.timeout(20000)})
-      if (response.status === 403) { location.reload(); return }
+      const response = await fetch('{% url "tasks_live" %}', {signal: AbortSignal.timeout(20000)})
+      if (response.redirected || response.status === 403) { location.reload(); return }
       if (!response.ok) throw new Error(response.status)
       const html = await response.text()
       if (!live.matches(':active')) {

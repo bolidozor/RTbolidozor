@@ -1,4 +1,4 @@
-"""Sign-in with GitHub and the pages of station managers under /account/."""
+"""Sign-in with GitHub and the pages of station managers under /portal/account/."""
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from django import forms
@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
@@ -47,7 +48,7 @@ class GitHubAdapter(DefaultSocialAccountAdapter):
             raise ImmediateHttpResponse(redirect('account'))
 
     def get_connect_redirect_url(self, request, socialaccount):
-        return settings.LOGIN_REDIRECT_URL
+        return reverse('account')
 
 
 class StationForm(forms.ModelForm):

@@ -8,7 +8,7 @@ from rtbolidozor_backend.worker_agent import Agent
 
 
 class Command(BaseCommand):
-    help = 'Runs the task queue (as qcluster does) and reports to /internal/ what it is doing.'
+    help = 'Runs the task queue (as qcluster does) and reports to the Tasks page what it is doing.'
 
     def handle(self, *args, **options):
         connections.close_all()         # the processes of the queue must not inherit a connection

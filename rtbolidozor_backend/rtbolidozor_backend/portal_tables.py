@@ -1,4 +1,4 @@
-"""Tables of /internal/data/.
+"""Tables of /portal/data/, for everybody who is signed in.
 
 The biggest have millions of rows, so a page continues from the last row of the previous one (keyset pagination).
 Page numbers would make the database read everything before the page, and count all rows.
@@ -39,23 +39,27 @@ def _admin(row):
 
 
 class Column:
-    def __init__(self, label, text, link=None, number=False):
-        self.label, self.text, self.link, self.number = label, text, link, number
+    def __init__(self, label, text, link=None, number=False, edit=False):
+        """`edit` is for links to the administration; without a label the column is only the link."""
+        self.label, self.text, self.link, self.number, self.edit = label, text, link, number, edit
 
-    def cell(self, row):
+    def cell(self, row, may_edit):
         text = self.text(row)
-        return {'text': '' if text is None else text, 'link': self.link(row) if self.link and text else None,
+        has_link = self.link and text and (may_edit or not self.edit)
+        return {'text': '' if text is None else text, 'link': self.link(row) if has_link else None,
                 'number': self.number}
 
 
 class Table:
-    def __init__(self, title, rows, order, columns, day_field=None, choices=(), station=None, search=None, note=''):
+    def __init__(self, title, rows, order, columns, day_field=None, choices=(), station=None, search=None, note='',
+                 staff_only=False):
         """`order` is the field to sort by, newest first; ties are decided by the primary key.
 
         `choices` are (field, label, choices), `station` is a function of the rows and a station.
         """
         self.title, self.rows, self.order, self.columns, self.note = title, rows, order, columns, note
         self.day_field, self.choices, self.station, self.search = day_field, choices, station, search
+        self.staff_only = staff_only
 
     def form(self, data):
         form = forms.Form(data)
@@ -113,7 +117,7 @@ class Table:
             return f'{rows.count():,} rows'
         return f'about {round(estimate, -4):,} rows'
 
-    def page(self, data):
+    def page(self, data, user):
         form = self.form(data)
         given = {name: value for name, value in form.cleaned_data.items() if value} if form.is_valid() else {}
         rows = self.filtered(given)
@@ -145,8 +149,11 @@ class Table:
         if older:
             links['older'] = '?' + urlencode({**kept, 'before': self._position(found[-1])})
             links['last'] = '?' + urlencode({**kept, 'oldest': 1})
-        return {'form': form, 'links': links, 'count': self._count(rows, bool(kept)),
-                'rows': [[column.cell(row) for column in self.columns] for row in found]}
+        model = rows.model._meta
+        may_edit = user.is_staff and user.has_perm(f'{model.app_label}.change_{model.model_name}')
+        columns = [column for column in self.columns if column.label or may_edit]
+        return {'form': form, 'links': links, 'count': self._count(rows, bool(kept)), 'columns': columns,
+                'rows': [[column.cell(row, may_edit) for column in columns] for row in found]}
 
 
 def _multibolid_page(row):
@@ -167,7 +174,7 @@ TABLES = {
             Column('Cameras (GMN)', lambda row: ', '.join(
                 f"{match.trajectory.shower or 'sporadic'}, {match.grade}" for match in row.gmn_matches.all())),
             Column('Changed', lambda row: _time(row.changed_at, 'minutes')),
-            Column('', lambda row: 'Edit', _admin),
+            Column('', lambda row: 'Edit', _admin, edit=True),
         ], day_field='timestamp', choices=[('status', 'Status', MultiStationEvent.STATUS_CHOICES)],
         station=lambda rows, station: rows.filter(pk__in=MultiStationEvent.events.through.objects.filter(
             event__station=station).values('multistationevent_id'))),
@@ -183,7 +190,7 @@ TABLES = {
             Column('Magnitude', lambda row: _number(row.magnitude), number=True),
             Column('Frequency (Hz)', lambda row: _number(row.peak_frequency, 1), number=True),
             Column('File', lambda row: row.met_file and row.met_file.name, lambda row: row.met_file.link()),
-            Column('', lambda row: 'Edit', _admin),
+            Column('', lambda row: 'Edit', _admin, edit=True),
         ], day_field='obs_start_time', station=lambda rows, station: rows.filter(station=station),
         choices=[('time_source', 'Time source', TIME_SOURCES)], note='Every recording of a meteor at one station.'),
     'gmn': Table(
@@ -191,7 +198,7 @@ TABLES = {
         lambda: GmnMatch.objects.select_related('trajectory'),
         'trajectory__time', [
             Column('Time (UTC)', lambda row: _time(row.trajectory.time)),
-            Column('GMN trajectory', lambda row: row.pk, _admin),
+            Column('GMN trajectory', lambda row: row.pk, _admin, edit=True),
             Column('Shower', lambda row: row.trajectory.shower or 'sporadic'),
             Column('Grade', lambda row: row.grade),
             Column('Stations', lambda row: row.stations, number=True),
@@ -207,7 +214,7 @@ TABLES = {
             STATION,
             Column('Duration (s)', lambda row: _number(row.duration, 1), number=True),
             Column('File', lambda row: row.snap_file and row.snap_file.name, lambda row: row.snap_file.link()),
-            Column('', lambda row: 'Edit', _admin),
+            Column('', lambda row: 'Edit', _admin, edit=True),
         ], day_field='timestamp', station=lambda rows, station: rows.filter(station=station)),
     'files': Table(
         'Files', File.objects.all, 'name', [
@@ -219,7 +226,7 @@ TABLES = {
     'stations': Table(
         'Stations', lambda: Station.objects.defer('metadata').select_related('observatory').defer('observatory__metadata'),
         'last_active', [
-            Column('Station', lambda row: row.pk, _admin),
+            Column('Station', lambda row: row.pk, _admin, edit=True),
             Column('Name', lambda row: row.name),
             Column('Observatory', lambda row: row.observatory_id),
             Column('Status', lambda row: row.get_status_display()),
@@ -227,10 +234,10 @@ TABLES = {
         ], choices=[('status', 'Status', Station.STATUS_CHOICES)]),
     'tasks': Table(
         'Finished tasks', Task.objects.all, 'stopped', [
-            Column('Ended (UTC)', lambda row: _time(row.stopped, 'seconds'), lambda row: reverse('internal_task', args=[row.pk])),
+            Column('Ended (UTC)', lambda row: _time(row.stopped, 'seconds'), lambda row: reverse('task', args=[row.pk])),
             Column('Task', lambda row: jobs.title(row.func)),
             Column('Parameters', lambda row: worker_state.describe(row.args, row.kwargs)),
             Column('Result', lambda row: 'done' if row.success else 'failed'),
         ], day_field='stopped', choices=[('success', 'Result', [('True', 'done'), ('False', 'failed')])],
-        note='Only the last 250 successful tasks are kept.'),
+        note='Only the last 250 successful tasks are kept.', staff_only=True),
 }

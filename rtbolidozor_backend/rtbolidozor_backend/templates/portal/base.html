@@ -35,11 +35,11 @@ dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 </style>
 {% endblock %}
-{% block title %}Internal{% endblock %}
+{% block title %}{{ table.title|default:"Tasks" }}{% endblock %}
 {% block content %}
-<nav aria-label="Internal">
-  <a href="{% url 'internal' %}"{% if request.path == '/internal/' %} aria-current="page"{% endif %}>Tasks</a>
-  {% for key, item in tables.items %}<a href="{% url 'internal_table' key %}"{% if key == name %} aria-current="page"{% endif %}>{{ item.title }}</a>{% endfor %}
+<nav aria-label="Data">
+  {% for key, item in tables.items %}{% if not item.staff_only %}<a href="{% url 'data' key %}"{% if key == name %} aria-current="page"{% endif %}>{{ item.title }}</a>{% endif %}{% endfor %}
+  {% if user.is_staff %}<a href="{% url 'tasks' %}"{% if not table or table.staff_only %} aria-current="page"{% endif %}>Tasks</a>{% endif %}
 </nav>
 {% block page %}{% endblock %}
 {% endblock %}

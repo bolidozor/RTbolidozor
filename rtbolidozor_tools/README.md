@@ -19,7 +19,7 @@ Následující tasky běží automaticky přes django-Q worker (`bolidozor-worke
 
 Každý task je chráněn Redis zámkem — pokud ještě běží předchozí instance, nová se přeskočí.
 
-Co právě běží a co čeká, ukazuje stránka [/internal/](https://rtbolidozor.astro.cz/internal/) (jen pro administrátory).
+Co právě běží a co čeká, ukazuje stránka [/portal/tasks/](https://rtbolidozor.astro.cz/portal/tasks/) (jen pro staff).
 Úlohy i přepočty delšího období jde odtud spustit s parametry a ukončit.
 
 ### Stavy stanic

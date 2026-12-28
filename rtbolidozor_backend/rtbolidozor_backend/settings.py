@@ -170,11 +170,11 @@ AUTHENTICATION_BACKENDS = [
     'django.contrib.auth.backends.ModelBackend',
     'allauth.account.auth_backends.AuthenticationBackend',
 ]
-LOGIN_URL = '/account/'
-LOGIN_REDIRECT_URL = '/account/'
+LOGIN_URL = 'account'
+LOGIN_REDIRECT_URL = '/portal/'
 
 # New people sign in only with GitHub. Passwords remain for the admin and for API tokens.
-# The callback address of the OAuth app is SITE_URL + /account/github/login/callback/
+# The callback address of the OAuth app is SITE_URL + /account/github/login/callback/, see urls.py
 GITHUB_CLIENT_ID = os.environ.get('GITHUB_CLIENT_ID', '')
 SOCIALACCOUNT_ONLY = True
 SOCIALACCOUNT_QUERY_EMAIL = True
@@ -186,7 +186,7 @@ SOCIALACCOUNT_PROVIDERS = {'github': {
 ACCOUNT_EMAIL_VERIFICATION = 'none'
 ACCOUNT_SIGNUP_FIELDS = ['username*', 'email']
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = SITE_URL.partition(':')[0]
-ACCOUNT_LOGOUT_REDIRECT_URL = '/account/'
+ACCOUNT_LOGOUT_REDIRECT_URL = 'account'
 
 # Registration through the API is closed, and nobody can make the server send e-mails
 DJOSER = {'PERMISSIONS': {name: ['rest_framework.permissions.IsAdminUser'] for name in (

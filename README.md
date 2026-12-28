@@ -23,7 +23,7 @@ change event") in the admin and create a token for it there.
 
 ## Station managers
 
-Anybody can sign in with GitHub at `/account/`, but a new account cannot do anything. An administrator assigns stations
+Anybody can sign in with GitHub at `/portal/account/`, but a new account can only read the data. An administrator assigns stations
 to it in the admin, at the station or at the user; a station can have more managers and a manager more stations.
 
 Managers see the state of their stations, edit the name, location and metadata, and switch a station to maintenance or
@@ -31,16 +31,22 @@ retire it. They get an e-mail when a station stops working and when it works aga
 station. Administrators can write to managers under Announcements in the admin. Everyone can turn the e-mails off.
 Managers are not shown on the web or in the API.
 
-Administrators keep their passwords and can connect GitHub to their account at `/account/`. Accounts are never joined
+Administrators keep their passwords and can connect GitHub to their account at `/portal/account/`. Accounts are never joined
 only because the name or e-mail address is the same.
 
 The GitHub OAuth app needs the callback address `https://rtbolidozor.astro.cz/account/github/login/callback/`.
 
-## Internal pages
+## Portal
 
-`/internal/` is for administrators (superusers) only; signing in with the password of the admin is enough. It shows what
-the server is working on, refreshed every 3 seconds, and pages through the data: multibolids, meteors, GMN matches,
-snapshots, files, stations and finished tasks.
+All pages drawn by Django are under `/portal/`: data, tasks, `/portal/account/` and `/portal/admin/`. The old addresses
+`/admin/`, `/account/` and `/internal/` redirect there; only the GitHub callback and unsubscribing still work at the
+old ones.
+
+Everybody who is signed in can page through the data: multibolids, meteors, GMN matches, snapshots, files and stations.
+Links to edit them appear only to staff who may change them.
+
+Staff also see `/portal/tasks/`, refreshed every 3 seconds: what the server is working on, what waits and what has
+finished. Every staff account can start and stop tasks.
 
 - **Start:** only the tasks listed in `jobs.py`, with checked parameters. Recomputing a longer period runs one day per
   task, and each day puts the next one in the queue, so stopping the running one stops the rest.

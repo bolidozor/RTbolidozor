@@ -1,4 +1,4 @@
-"""Tasks that administrators may start in /internal/, and the recomputing of longer periods, one day per task."""
+"""Tasks that administrators may start on the Tasks page, and the recomputing of longer periods, one day per task."""
 from datetime import date, datetime, time, timedelta, timezone
 from typing import NamedTuple
 

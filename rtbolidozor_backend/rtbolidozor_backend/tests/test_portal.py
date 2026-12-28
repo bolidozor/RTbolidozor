@@ -16,6 +16,7 @@ from django_q.tasks import async_task
 
 from rtbolidozor_backend import jobs, tasks, worker_agent, worker_state
 from rtbolidozor_backend.models import BolidozorUser, Event, MultiStationEvent, Observatory, Station
+from rtbolidozor_backend.portal_tables import TABLES
 
 NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
 
@@ -44,29 +45,67 @@ class Pages(OwnRedis, TestCase):
 
 
 class AccessTest(Pages):
-    def test_only_administrators(self):
-        pages = ['/internal/', '/internal/live/', '/internal/task/x/', '/internal/data/meteors/']
-        actions = ['/internal/start/file_index/', '/internal/stop/', '/internal/retry/']
-        BolidozorUser.objects.create_user('kdokoli')
-        BolidozorUser.objects.create_user('personal', is_staff=True)
-        for name in (None, 'kdokoli', 'personal'):
-            self.client.logout()
-            if name:
-                self.client.force_login(BolidozorUser.objects.get(username=name))
-            for page in pages:
-                self.assertEqual(self.client.get(page).status_code, 403, (name, page))
-            for page in actions:
-                self.assertEqual(self.client.post(page, {'file_index-duration': 2}).status_code, 403, (name, page))
+    def test_tasks_are_for_staff(self):
+        pages = ['/portal/tasks/', '/portal/tasks/live/', '/portal/tasks/finished/x/', '/portal/data/tasks/']
+        actions = ['/portal/tasks/start/file_index/', '/portal/tasks/stop/', '/portal/tasks/retry/']
+        self.client.logout()
+        for page in pages:
+            self.assertRedirects(self.client.get(page), f'/portal/account/?next={page}')
+        for page in actions:
+            self.assertEqual(self.client.post(page, {'file_index-duration': 2}).status_code, 302)
+        self.client.force_login(BolidozorUser.objects.create_user('kdokoli'))
+        for page in pages:
+            self.assertEqual(self.client.get(page).status_code, 403, page)
+        for page in actions:
+            self.assertEqual(self.client.post(page, {'file_index-duration': 2}).status_code, 403, page)
         self.assertFalse(OrmQ.objects.exists())
+
+        self.client.force_login(BolidozorUser.objects.create_user('personal', is_staff=True))
+        self.assertEqual(self.client.get('/portal/tasks/').status_code, 200)
+        self.client.post('/portal/tasks/start/file_index/', {'file_index-duration': 2})
+        self.assertTrue(OrmQ.objects.exists())
+
+    def test_data_are_for_everybody_signed_in_but_only_to_read(self):
+        observatory = Observatory.objects.create(identifier='OBS', name='', location='', latitude=49, longitude=14)
+        station = Station.objects.create(identifier='AAA-R1', name='', location='', observatory=observatory)
+        Event.objects.create(station=station, obs_start_time=NOW)
+        pages = [f'/portal/data/{name}/' for name, table in TABLES.items() if not table.staff_only]
+        self.client.logout()
+        for page in pages:
+            self.assertRedirects(self.client.get(page), f'/portal/account/?next={page}')
+        self.client.force_login(BolidozorUser.objects.create_user('kdokoli'))
+        self.assertRedirects(self.client.get('/portal/'), pages[0])
+        for page in pages:
+            text = self.client.get(page).content.decode()
+            self.assertIn('AAA-R1', text) if page.split('/')[3] in ('meteors', 'stations') else None
+            self.assertNotIn('/portal/admin/', text)
+            self.assertNotIn('/portal/tasks/', text)
+        self.client.force_login(BolidozorUser.objects.create_user('personal', is_staff=True))   # without permissions
+        self.assertNotContains(self.client.get('/portal/data/meteors/'), '/change/')
+        self.client.force_login(self.admin)
+        text = self.client.get('/portal/data/meteors/').content.decode()
+        self.assertIn('/change/', text)
+        self.assertGreater(text.index('href="/portal/tasks/"'), text.index('>Stations</a>'))     # the last tab
+
+    def test_old_addresses(self):
+        for old, new in (('/admin', '/portal/admin/'), ('/admin/login/?next=/admin/', '/portal/admin/login/?next=/admin/'),
+                         ('/admin/x/%C5%BE%3F/change/', '/portal/admin/x/%C5%BE%3F/change/'),
+                         ('/admin//evil.example/', '/portal/admin//evil.example/'),
+                         ('/account/', '/portal/account/'), ('/account/station/A/', '/portal/account/station/A/'),
+                         ('/internal/', '/portal/tasks/'), ('/internal/data/gmn/?grade=probable', '/portal/data/gmn/?grade=probable')):
+            self.assertRedirects(self.client.get(old), new, self.client.get(old).status_code, fetch_redirect_response=False)
+        self.assertEqual(self.client.post('/admin/login/').status_code, 307)
+        for link in ('/account/unsubscribe/x/', '/portal/account/unsubscribe/x/'):
+            self.assertEqual(self.client.post(link).status_code, 404)       # served here, the token is wrong
 
     def test_actions_need_post(self):
         for page in ('start/file_index', 'stop', 'retry'):
-            self.assertEqual(self.client.get(f'/internal/{page}/').status_code, 405)
+            self.assertEqual(self.client.get(f'/portal/tasks/{page}/').status_code, 405)
 
 
 class JobsPageTest(Pages):
     def start(self, name, **parameters):
-        return self.client.post(f'/internal/start/{name}/', {f'{name}-{key}': value for key, value in parameters.items()})
+        return self.client.post(f'/portal/tasks/start/{name}/', {f'{name}-{key}': value for key, value in parameters.items()})
 
     def test_every_offered_task_exists_and_ends_before_the_queue_repeats_it(self):
         for name, job in jobs.JOBS.items():
@@ -75,12 +114,12 @@ class JobsPageTest(Pages):
                 self.assertLess(job.timeout, 3600)
 
     def test_start_with_parameters(self):
-        self.assertRedirects(self.start('make_reports', budget=60, processes=2), '/internal/')
+        self.assertRedirects(self.start('make_reports', budget=60, processes=2), '/portal/tasks/')
         task = OrmQ.objects.get().task
         self.assertEqual(task['func'], 'rtbolidozor_backend.tasks.make_reports')
         self.assertEqual(task['kwargs'], {'budget': 60, 'processes': 2})
         self.assertEqual((task['timeout'], task['ack_failure'], task['group']), (2300, True, 'internal:sprava'))
-        self.assertContains(self.client.get('/internal/live/'), 'budget=60, processes=2')
+        self.assertContains(self.client.get('/portal/tasks/live/'), 'budget=60, processes=2')
 
     def test_wrong_parameters_start_nothing(self):
         for name, parameters in (('make_reports', {'budget': 60, 'processes': 500}), ('file_index', {}),
@@ -103,7 +142,7 @@ class JobsPageTest(Pages):
     def test_waiting_task_is_removed_even_if_a_worker_just_took_it(self):
         self.start('match_gmn')
         task_id = OrmQ.objects.get().task_id()
-        self.client.post('/internal/stop/', {'kind': 'task', 'id': task_id})
+        self.client.post('/portal/tasks/stop/', {'kind': 'task', 'id': task_id})
         self.assertFalse(OrmQ.objects.exists())
         self.assertIn('sprava', self.redis.hget(worker_state.STOPS, f'task:{task_id}'))
 
@@ -111,7 +150,7 @@ class JobsPageTest(Pages):
         self.publish(manual=[{'key': 'host:5:1', 'command': 'python x', 'started': NOW.isoformat(), 'processes': 1,
                               'memory': 1, 'cores': 0, 'stopping': False}])
         for key in ('host:1:1', 'host:5:1'):
-            self.client.post('/internal/stop/', {'kind': 'process', 'id': key})
+            self.client.post('/portal/tasks/stop/', {'kind': 'process', 'id': key})
         self.assertEqual(list(self.redis.hgetall(worker_state.STOPS)), ['process:host:5:1'])
 
     def test_failed_task_can_be_tried_now(self):
@@ -120,16 +159,16 @@ class JobsPageTest(Pages):
         later = datetime.now(timezone.utc) + timedelta(minutes=50)
         OrmQ.objects.update(lock=later)
         Task.objects.create(id=task_id, name='x', func='x', started=NOW, stopped=NOW, success=False)
-        self.assertContains(self.client.get('/internal/live/'), 'failed, will be tried again')
-        self.client.post('/internal/retry/', {'id': task_id})
+        self.assertContains(self.client.get('/portal/tasks/live/'), 'failed, will be tried again')
+        self.client.post('/portal/tasks/retry/', {'id': task_id})
         self.assertLess(OrmQ.objects.get().lock, later)
 
     def test_says_when_the_worker_is_silent(self):
-        self.assertContains(self.client.get('/internal/'), 'The worker does not report')
+        self.assertContains(self.client.get('/portal/tasks/'), 'The worker does not report')
 
     def test_result_is_escaped(self):
         Task.objects.create(id='a', name='x', func='x', started=NOW, stopped=NOW, success=False, result='<script>')
-        for page in ('/internal/', '/internal/task/a/'):
+        for page in ('/portal/tasks/', '/portal/tasks/finished/a/'):
             self.assertContains(self.client.get(page), '&lt;script&gt;')
 
 
@@ -304,13 +343,13 @@ class TablesTest(Pages):
         page = self.client.get(address)
         self.assertEqual(page.status_code, 200)
         text = page.content.decode()
-        links = {label: '/internal/data/meteors/' + unescape(link)
+        links = {label: '/portal/data/meteors/' + unescape(link)
                  for link, label in re.findall(r'<a href="(\?[^"]*)"[^>]*>(\w+)</a>', text)}
         return [int(pk) for pk in re.findall(r'/event/(\d+)/change/', text)], links
 
     def test_pages_show_every_row_once_in_both_directions(self):
         expected = list(Event.objects.order_by('-obs_start_time', '-pk').values_list('pk', flat=True))
-        first, links = self.rows('/internal/data/meteors/')
+        first, links = self.rows('/portal/data/meteors/')
         self.assertNotIn('Newer', links)
         second, links = self.rows(links['Older'])
         third, last_links = self.rows(links['Older'])
@@ -321,22 +360,22 @@ class TablesTest(Pages):
         self.assertEqual(self.rows(links['Oldest'])[0], expected[-50:])
 
     def test_filters_stay_on_the_next_page(self):
-        _, links = self.rows('/internal/data/meteors/?station=AAA-R1&from=2026-12-20&to=2026-12-20')
+        _, links = self.rows('/portal/data/meteors/?station=AAA-R1&from=2026-12-20&to=2026-12-20')
         found, _ = self.rows(links['Older'])
         self.assertEqual(set(Event.objects.filter(pk__in=found).values_list('station', flat=True)), {'AAA-R1'})
         self.assertEqual(len(found), 10)
-        self.assertEqual(self.rows('/internal/data/meteors/?to=2026-12-19')[0], [])
+        self.assertEqual(self.rows('/portal/data/meteors/?to=2026-12-19')[0], [])
 
     def test_nonsense_in_the_address(self):
         for query in ('before=x', 'before=[1]', 'after=["x","y"]', 'before=["2026-12-20","x"]'):
-            self.assertEqual(len(self.rows(f'/internal/data/meteors/?{query}')[0]), 50, query)
-        self.assertEqual(self.rows('/internal/data/meteors/?station=XXX')[0], [])
-        self.assertEqual(self.client.get('/internal/data/users/').status_code, 404)
+            self.assertEqual(len(self.rows(f'/portal/data/meteors/?{query}')[0]), 50, query)
+        self.assertEqual(self.rows('/portal/data/meteors/?station=XXX')[0], [])
+        self.assertEqual(self.client.get('/portal/data/users/').status_code, 404)
 
     def test_every_table_opens(self):
         multibolid = MultiStationEvent.objects.create(timestamp=NOW)
         multibolid.events.set(Event.objects.all()[:3])
         for name in ('multibolids', 'meteors', 'gmn', 'snapshots', 'files', 'stations', 'tasks'):
-            self.assertEqual(self.client.get(f'/internal/data/{name}/').status_code, 200, name)
-        self.assertContains(self.client.get('/internal/data/multibolids/?station=AAA-R1'), f'/multibolid/{multibolid.pk}')
-        self.assertContains(self.client.get('/internal/data/files/?starts=20261220'), 'No rows')
+            self.assertEqual(self.client.get(f'/portal/data/{name}/').status_code, 200, name)
+        self.assertContains(self.client.get('/portal/data/multibolids/?station=AAA-R1'), f'/multibolid/{multibolid.pk}')
+        self.assertContains(self.client.get('/portal/data/files/?starts=20261220'), 'No rows')

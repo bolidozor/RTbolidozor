@@ -151,11 +151,11 @@ class MetadataTest(TestCase):
         snapshot = Snapshot.objects.create(station_id='A', timestamp=T0)
         for row in (Event.objects.first(), multibolid, snapshot, Station.objects.get(pk='A'), self.observatory):
             name = row._meta.model_name
-            self.assertEqual(self.client.get(f'/admin/rtbolidozor_backend/{name}/').status_code, 200)
+            self.assertEqual(self.client.get(f'/portal/admin/rtbolidozor_backend/{name}/').status_code, 200)
             type(row).objects.filter(pk=row.pk).update(metadata={'note': 'žlutý'})
-            self.assertContains(self.client.get(f'/admin/rtbolidozor_backend/{name}/{row.pk}/change/'), 'žlutý')
+            self.assertContains(self.client.get(f'/portal/admin/rtbolidozor_backend/{name}/{row.pk}/change/'), 'žlutý')
         for row in (Event.objects.first(), multibolid, snapshot):
-            url = f'/admin/rtbolidozor_backend/{row._meta.model_name}/{row.pk}/change/'
+            url = f'/portal/admin/rtbolidozor_backend/{row._meta.model_name}/{row.pk}/change/'
             self.assertEqual(self.client.post(url, {'metadata': '[1]'}).status_code, 200)
             self.assertEqual(self.client.post(url, {'metadata': '{"a": 1}'}).status_code, 302)
             row.refresh_from_db()

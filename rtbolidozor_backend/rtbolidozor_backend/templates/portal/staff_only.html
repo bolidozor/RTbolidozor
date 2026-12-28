@@ -1,0 +1,6 @@
+{% extends "account/base.html" %}
+{% block title %}Tasks{% endblock %}
+{% block content %}
+<h1>For administrators only</h1>
+<p>Your account, <strong>{{ user.username }}</strong>, cannot see the tasks of the server. <a href="{% url 'portal' %}">Browse the data</a></p>
+{% endblock %}

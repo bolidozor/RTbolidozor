@@ -13,16 +13,19 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
-from django.contrib import admin
+from urllib.parse import quote
+
+from allauth.socialaccount.providers.github.views import oauth2_callback
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import path, include
+from django.http import HttpResponseRedirect
+from django.urls import include, path, re_path
 from django.views.generic import RedirectView
 from rest_framework import routers
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
-from . import accounts, internal, views
+from . import accounts, portal, views
 
 
 # router = routers.DefaultRouter()
@@ -30,24 +33,44 @@ from . import accounts, internal, views
 # router.register(r'stations', views.StationViewSet)
 # router.register(r'snapshots/<str:timestamp_str>', views.SnapshotViewSet)
 
-urlpatterns = [
-    path('admin/', admin.site.urls),
-    path('event/', views.realtime_event, name="event"),
+def moved(request, rest='', to=''):
+    """Pages of Django used to be at several addresses; the method stays, so that open forms still work."""
+    query = request.META.get('QUERY_STRING')
+    return HttpResponseRedirect(f'/portal/{to}{quote(rest)}{"?" if query else ""}{query}', preserve_request=True)
 
+
+# Everything that Django draws for people. The API and the addresses of the stations stay outside.
+portal_urls = [
+    path('', RedirectView.as_view(url='/portal/data/multibolids/'), name='portal'),
+    path('data/<str:name>/', portal.table, name='data'),
+    path('tasks/', portal.jobs_page, name='tasks'),
+    path('tasks/live/', portal.live, name='tasks_live'),
+    path('tasks/start/<str:name>/', portal.start, name='tasks_start'),
+    path('tasks/stop/', portal.stop, name='tasks_stop'),
+    path('tasks/retry/', portal.retry, name='tasks_retry'),
+    path('tasks/finished/<str:pk>/', portal.task, name='task'),
+    path('admin/', admin.site.urls),
     path('account/', accounts.home, name='account'),
-    path('account/login/', RedirectView.as_view(url='/account/', query_string=True), name='account_login'),
+    path('account/login/', RedirectView.as_view(pattern_name='account', query_string=True), name='account_login'),
     path('account/settings/', accounts.email_settings, name='account_settings'),
     path('account/station/<str:identifier>/', accounts.station, name='account_station'),
     path('account/unsubscribe/<str:token>/', accounts.unsubscribe, name='account_unsubscribe'),
     path('account/', include('allauth.urls')),
+]
 
-    path('internal/', internal.jobs_page, name='internal'),
-    path('internal/live/', internal.live, name='internal_live'),
-    path('internal/start/<str:name>/', internal.start, name='internal_start'),
-    path('internal/stop/', internal.stop, name='internal_stop'),
-    path('internal/retry/', internal.retry, name='internal_retry'),
-    path('internal/task/<str:pk>/', internal.task, name='internal_task'),
-    path('internal/data/<str:name>/', internal.table, name='internal_table'),
+urlpatterns = [
+    path('event/', views.realtime_event, name="event"),
+    path('portal/', include(portal_urls)),
+
+    # Registered at GitHub. It has the name that allauth looks for, and the last address with a name is the one used.
+    path('account/github/login/callback/', oauth2_callback, name='github_callback'),
+    # Mail programs send a POST here themselves and may not follow a redirect
+    path('account/unsubscribe/<str:token>/', accounts.unsubscribe),
+    re_path('^(?P<to>admin|account)/?$', lambda request, to: moved(request, to=f'{to}/')),
+    path('admin/<path:rest>', moved, {'to': 'admin/'}),
+    path('account/<path:rest>', moved, {'to': 'account/'}),
+    path('internal/data/<path:rest>', moved, {'to': 'data/'}),
+    re_path('^internal(?:/.*)?$', RedirectView.as_view(url='/portal/tasks/')),
 
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
