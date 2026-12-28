@@ -198,8 +198,10 @@ export function annualChart(stats: Stats, { normalized }: Selection): Chart {
   const profile = stats.annual_profile
   const monthly = normalized ? profile.monthly_norm : profile.monthly_abs
   const weekly = normalized ? profile.weekly_norm : profile.weekly_abs
-  const format = (value: number, digits: number) =>
-    normalized ? `${value.toFixed(digits)}%` : Math.round(value).toLocaleString('en')
+  const format = (value: number | null, digits: number) => {
+    if (value === null) return 'no data'
+    return normalized ? `${value.toFixed(digits)}%` : value.toLocaleString('en', { maximumFractionDigits: 1 })
+  }
 
   return {
     series: [

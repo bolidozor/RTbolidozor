@@ -132,7 +132,7 @@ export const stats: Stats = {
     monthly_abs: range(12, (i) => i * 100),
     weekly_abs: range(52, (i) => i * 100),
     n_years: 3,
-    complete_years: [2018, 2019, 2021],
+    station_days: 4321,
   },
   hourly_year: { total: range(24), by_station: { 'AAA-R1': range(24, () => 5) } },
   hourly_month: { total: range(24, () => 1), by_station: {} },

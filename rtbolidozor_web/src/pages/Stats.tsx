@@ -22,6 +22,13 @@ const PERIODS: Record<Period, { button: string; span: string; title: string }> =
   month: { button: 'Month', span: '30 days', title: 'Detections per day, last 30 days' },
 }
 
+const PROFILE_NOTE = {
+  counts: 'Average detections of one station per day, only from days when the station was running',
+  normalized: 'Share of the year in percent, only from days when the station was running',
+  // Statistics made before the backend knew the days of operation
+  old: 'All stations, average of all years',
+}
+
 function Figure({ label, value }: { label: string; value: string }) {
   return (
     <div>
@@ -29,13 +36,6 @@ function Figure({ label, value }: { label: string; value: string }) {
       <dd>{value}</dd>
     </div>
   )
-}
-
-function profileNote({ n_years, complete_years: years }: Stats['annual_profile']): string {
-  // Statistics made by an older backend also count incomplete years.
-  if (!years) return `All stations${n_years ? `, average of ${n_years} years` : ''}`
-  if (!years.length) return 'No complete year in the database yet'
-  return `All stations, average of complete years: ${years.join(', ')}`
 }
 
 interface ChartCardProps {
@@ -122,7 +122,7 @@ function StatsContent({ stats }: { stats: Stats }) {
         <ChartCard title="Busiest stations" note="All records in the database, not adjusted for how long a station has run" chart={charts.stations} height={240} />
         <ChartCard
           title="Activity through the year"
-          note={profileNote(profile)}
+          note={PROFILE_NOTE[profile.station_days === undefined ? 'old' : normalized ? 'normalized' : 'counts']}
           chart={charts.annual}
           type="line"
           height={260}

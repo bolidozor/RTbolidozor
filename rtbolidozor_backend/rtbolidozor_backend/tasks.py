@@ -430,14 +430,38 @@ def generate_statistics():
             return _generate_statistics()
 
 
-def complete_years(year_months, current_year):
-    """Skoncene roky, ktere maji detekce v kazdem mesici. year_months: {rok: [pocty za 12 mesicu]}."""
-    return sorted(year for year, counts in year_months.items() if year < current_year and all(counts))
+def annual_profile(detections, snapshot_days):
+    """Prumerny pocet detekci jedne stanice za den, kdy bezela, po mesicich a tydnech roku.
+
+    detections: {(stanice, datum): pocet}, snapshot_days: mnozina (stanice, datum).
+    Stanice bezela, kdyz ma ten den detekci. Den jen se snimky se pocita jako den bez detekci,
+    ale jen v mesici, kdy stanice neco zachytila; jinak detektor nebezel nebo jeho data chybi.
+    """
+    detecting = {(station, day.year, day.month) for station, day in detections}
+    quiet = {(station, day) for station, day in snapshot_days
+             if (station, day.year, day.month) in detecting and (station, day) not in detections}
+    counts = {'monthly': [0] * 12, 'weekly': [0] * 52}
+    days = {'monthly': [0] * 12, 'weekly': [0] * 52}
+    for (station, day), count in [*detections.items(), *((key, 0) for key in quiet)]:
+        # Tydny se pocitaji od 1. ledna, posledni ma 8 nebo 9 dni
+        week = min((day.timetuple().tm_yday - 1) // 7, 51)
+        for name, i in (('monthly', day.month - 1), ('weekly', week)):
+            counts[name][i] += count
+            days[name][i] += 1
+
+    profile = {'station_days': sum(days['monthly']), 'n_years': len({day.year for _, day in detections})}
+    for name in counts:
+        # None: v tomhle obdobi zadna stanice nikdy nebezela
+        rates = [c / d if d else None for c, d in zip(counts[name], days[name])]
+        total = sum(rate or 0 for rate in rates)
+        profile[f'{name}_abs'] = [None if rate is None else round(rate, 2) for rate in rates]
+        profile[f'{name}_norm'] = [None if rate is None else round(rate / total * 100, 3) for rate in rates]
+    return profile
 
 
 def _generate_statistics():
     from django.db.models import Count, Avg, Min, Max
-    from django.db.models.functions import TruncDay, TruncWeek, TruncMonth, ExtractHour, ExtractWeek, ExtractYear, ExtractMonth
+    from django.db.models.functions import TruncDay, TruncWeek, TruncMonth, ExtractHour
     from .models import CachedStats
 
     now = datetime.now(timezone.utc)
@@ -519,59 +543,27 @@ def _generate_statistics():
     monthly_total = [sum(monthly_map.get(m, {}).values()) for m in all_months]
     monthly_by_station = {s: [monthly_map.get(m, {}).get(s, 0) for m in all_months] for s in stations_monthly}
 
-    # ── Annual profile: normalized monthly + weekly patterns ──────────────────
-    # For each year: normalize monthly/weekly totals to % of that year's events.
-    # Average across all years → removes bias from year-to-year network growth.
-    # Incomplete years are left out, because their missing months would distort the profile.
-    year_month_qs = (Event.objects
-        .annotate(yr=ExtractYear('obs_start_time'), mo=ExtractMonth('obs_start_time'))
-        .values('yr', 'mo')
-        .annotate(count=Count('id')))
-
-    year_week_qs = (Event.objects
-        .annotate(yr=ExtractYear('obs_start_time'), wk=ExtractWeek('obs_start_time'))
-        .values('yr', 'wk')
-        .annotate(count=Count('id')))
-
-    year_month_map = defaultdict(lambda: [0] * 12)
-    for row in year_month_qs:
-        year_month_map[row['yr']][row['mo'] - 1] = row['count']
-
-    # Index = ISO tyden 1-53 (index 0 se nepouziva). Tyden 53 maji jen nektere roky,
-    # do rocniho profilu (52 tydnu) se proto nezapocitava.
-    year_week_map = defaultdict(lambda: [0] * 54)
-    for row in year_week_qs:
-        year_week_map[row['yr']][row['wk']] = row['count']
-
-    monthly_profiles, weekly_profiles = [], []
-    monthly_abs_acc, weekly_abs_acc = [0] * 12, [0] * 52
-    profile_years = [yr for yr in complete_years(year_month_map, now.year) if sum(year_month_map[yr]) >= 100]
-    for yr in profile_years:
-        counts = year_month_map[yr]
-        total = sum(counts)
-        monthly_profiles.append([c / total * 100 for c in counts])
-        for i in range(12):
-            monthly_abs_acc[i] += counts[i]
-
-        counts = year_week_map[yr]
-        total = sum(counts[1:53])
-        weekly_profiles.append([counts[w] / total * 100 for w in range(1, 53)])
-        for i in range(52):
-            weekly_abs_acc[i] += counts[i + 1]
-
-    n_m = len(monthly_profiles) or 1
-    n_w = len(weekly_profiles) or 1
-
-    annual_monthly_norm = (
-        [round(sum(p[i] for p in monthly_profiles) / n_m, 3) for i in range(12)]
-        if monthly_profiles else [0.0] * 12
-    )
-    annual_weekly_norm = (
-        [round(sum(p[i] for p in weekly_profiles) / n_w, 3) for i in range(52)]
-        if weekly_profiles else [0.0] * 52
-    )
-    annual_monthly_abs = [round(monthly_abs_acc[i] / n_m, 1) for i in range(12)]
-    annual_weekly_abs  = [round(weekly_abs_acc[i]  / n_w, 1) for i in range(52)]
+    # ── Annual profile: detections per station and day of operation ────────────
+    # Today is not over yet, so it is left out.
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    detections = {
+        (row['station'], row['day'].date()): row['count']
+        for row in Event.objects
+            .filter(obs_start_time__lt=today)
+            .annotate(day=TruncDay('obs_start_time'))
+            .values('station', 'day')
+            .annotate(count=Count('id'))
+            .order_by()
+    }
+    snapshot_days = {
+        (station, day.date())
+        for station, day in Snapshot.objects
+            .filter(timestamp__lt=today)
+            .annotate(day=TruncDay('timestamp'))
+            .values_list('station', 'day')
+            .order_by()
+            .distinct()
+    }
 
     # ── Active stations by period ──────────────────────────────────────────────
     active_stations_5year = Event.objects.filter(obs_start_time__gte=five_years_ago).values('station').distinct().count()
@@ -684,14 +676,7 @@ def _generate_statistics():
             'by_station': monthly_by_station,
             'stations': stations_monthly,
         },
-        'annual_profile': {
-            'monthly_norm': annual_monthly_norm,
-            'weekly_norm':  annual_weekly_norm,
-            'monthly_abs':  annual_monthly_abs,
-            'weekly_abs':   annual_weekly_abs,
-            'n_years': len(profile_years),
-            'complete_years': profile_years,
-        },
+        'annual_profile': annual_profile(detections, snapshot_days),
         'hourly_year':  hourly_year,
         'hourly_month': hourly_month,
         'duration_hist': {'labels': dur_labels, 'counts': dur_counts},

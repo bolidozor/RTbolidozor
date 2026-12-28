@@ -230,7 +230,7 @@ describe('statistics', () => {
     expect(await screen.findByText('Detections per day, last 365 days')).toBeInTheDocument()
     expect(screen.getByText('1.23 s')).toBeInTheDocument()
     expect(screen.getByText('20')).toBeInTheDocument()
-    expect(screen.getByText('All stations, average of complete years: 2018, 2019, 2021')).toBeInTheDocument()
+    expect(screen.getByText(/only from days when the station was running/)).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Month' }))
     expect(screen.getByText('10')).toBeInTheDocument()

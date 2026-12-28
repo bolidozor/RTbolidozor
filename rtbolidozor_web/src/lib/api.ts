@@ -144,12 +144,12 @@ export interface Stats {
   daily: CountsByStation & { dates: string[] }
   weekly_5y: CountsByStation & { weeks: string[] }
   annual_profile: {
-    monthly_norm: number[]
-    weekly_norm: number[]
-    monthly_abs: number[]
-    weekly_abs: number[]
+    monthly_norm: (number | null)[]
+    weekly_norm: (number | null)[]
+    monthly_abs: (number | null)[]
+    weekly_abs: (number | null)[]
     n_years: number
-    complete_years?: number[]
+    station_days?: number
   }
   hourly_year: CountsByStation
   hourly_month: CountsByStation
