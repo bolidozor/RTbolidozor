@@ -13,6 +13,7 @@ import { GroupStatus, Icon, Notice, PageHead } from './ui'
 
 const CameraPath = lazy(() => import('./CameraPath'))
 const MeteorMap = lazy(() => import('./MeteorMap'))
+const ExpectedHead = lazy(() => import('./HeadChart').then((module) => ({ default: module.ExpectedHead })))
 const Report = lazy(() => import('./Report'))
 const SideView = lazy(() => import('./SideView'))
 
@@ -126,6 +127,9 @@ function Detail({ group }: { group: MultiStationEvent }) {
   const { data: observatories, error } = useJson<Observatory[]>(observatoriesUrl)
   const { events, timestamp } = group
   const matches = group.gmn ?? []
+  // The best match comes first, and the report is made with the same one
+  const main = matches.length ? matches[0] : undefined
+  const names = Object.fromEntries(events.map(({ station }) => [station.identifier, station.name]))
   const colors = useMemo(
     () =>
       stationColors([
@@ -181,7 +185,7 @@ function Detail({ group }: { group: MultiStationEvent }) {
               {map(match)}
               <SideView match={match} colors={colors} />
             </div>
-            <CameraPath match={match} colors={colors} />
+            <CameraPath match={match} colors={colors} doppler={match !== main} />
           </section>
         ))}
         {!matches.length && (
@@ -194,7 +198,11 @@ function Detail({ group }: { group: MultiStationEvent }) {
             </p>
           </section>
         )}
-        {group.report && <Report url={group.report} colors={colors} />}
+        {group.report ? (
+          <Report url={group.report} colors={colors} names={names} match={main} />
+        ) : (
+          main && <ExpectedHead match={main} colors={colors} names={names} />
+        )}
       </Suspense>
 
       {Object.keys(group.metadata ?? {}).length > 0 && (

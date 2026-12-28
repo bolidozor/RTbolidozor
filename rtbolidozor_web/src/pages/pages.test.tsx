@@ -282,6 +282,29 @@ describe('page of a multi-station event', () => {
     mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: meteorReport(heard, true) })
     renderApp('/multibolid/abc')
     expect(await screen.findByRole('row', { name: /AAA-R1.*61.9 km\/s/ })).toBeInTheDocument()
+    const chart = screen.getByRole('img', { name: 'Doppler shift at all stations' })
+    const lines = () => ['.measured', '.expected'].map((kind) => chart.querySelectorAll(kind).length)
+    // Two of three stations measured; every expected curve has a dotted and a dashed piece
+    expect(lines()).toEqual([2, 6])
+    const buttons = within(screen.getByRole('group', { name: 'Lines in the chart' }))
+    await userEvent.click(buttons.getByRole('button', { name: 'Station AAA-R1' }))
+    expect(lines()).toEqual([1, 4])
+    await userEvent.click(buttons.getByRole('button', { name: 'Expected' }))
+    expect(lines()).toEqual([1, 0])
+  })
+
+  it('draws only the expected shift until the report is made or when it cannot be loaded', async () => {
+    const chart = { name: 'Doppler shift at all stations' }
+    mockApi(answer({ gmn: [gmnMatch([a, b])], report: null }))
+    const { unmount } = renderApp('/multibolid/abc')
+    expect((await screen.findByRole('img', chart)).querySelectorAll('.expected').length).toBeGreaterThan(1)
+    expect(screen.getByText(/no measurements to show/)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Expected Doppler shift of the head' })).not.toBeInTheDocument()
+    unmount()
+
+    mockApi({ ...answer({ gmn: [gmnMatch([a, b])], report: REPORT_URL }), [REPORT_URL]: new Error('gone') })
+    renderApp('/multibolid/abc')
+    expect(await screen.findByRole('img', chart)).toBeInTheDocument()
   })
 
   it('keeps the page when the report cannot be loaded', async () => {

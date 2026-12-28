@@ -1,3 +1,5 @@
+import type { GmnMatch } from './api'
+
 /** The package of measurements that the backend makes for every multi-station event, see reports.py. */
 export interface MeteorReport {
   id: string
@@ -79,13 +81,89 @@ export function cameraPieces(curve: [number, number, boolean][]): { seen: boolea
   return pieces
 }
 
-/** What the chart of all stations has to show: every measured line and its crossing. */
-export function commonExtent(stations: ReportStation[]): Extent | null {
-  const measured = stations.map(bestMeasurement).filter((m) => m !== undefined)
-  if (!measured.length) return null
+/** One station in the chart of all of them. Times are in seconds from a common whole second. */
+export interface HeadLine {
+  event: number
+  station: string
+  name: string
+  measurement?: Measurement
+  /** Can its time be compared with the others to milliseconds? */
+  precise: boolean
+  /** Expected from the camera path, empty without one. */
+  curve: [seconds: number, hertz: number, seen: boolean][]
+}
+
+/**
+ * Joins the measurements with the expected curves on the time scale of the report. Its curves are already
+ * shifted to the radio time; curves that it does not have come from the match and get the same shift.
+ */
+export function headLines(
+  report: MeteorReport | null,
+  match: GmnMatch | undefined,
+  names: Record<string, string>,
+): { zero: string; lines: HeadLine[] } {
+  const start = report?.zero ?? match?.trajectory.time ?? new Date(0).toISOString()
+  const zero = Math.floor(Date.parse(start) / 1000) * 1000
+  const same = report?.cameras && report.cameras.identifier === match?.trajectory.identifier
+  const shift = (same && report.cameras?.time_shift) || 0
+  const expected = new Map(
+    (match?.recordings ?? []).map(({ event, station, reflection_time, curve }) => {
+      const reflection = (Date.parse(reflection_time) - zero) / 1000 + shift
+      const line: HeadLine = {
+        event,
+        station,
+        name: names[station] ?? station,
+        precise: false,
+        curve: curve.map(([t, f, seen]) => [reflection + t, f, seen]),
+      }
+      return [event, line]
+    }),
+  )
+  const lines = (report?.stations ?? []).map((station): HeadLine => {
+    const curve = station.cameras?.curve ?? expected.get(station.event)?.curve ?? []
+    expected.delete(station.event)
+    return {
+      event: station.event,
+      station: station.station,
+      name: station.name,
+      measurement: bestMeasurement(station),
+      precise: hasPreciseTime(station),
+      curve,
+    }
+  })
+  return {
+    zero: new Date(zero).toISOString(),
+    lines: [...lines, ...expected.values()].filter((line) => line.measurement || line.curve.length),
+  }
+}
+
+/** Where the curve passes zero, or null when it does not. */
+function curveCrossing(curve: HeadLine['curve']): number | null {
+  for (let i = 1; i < curve.length; i++) {
+    const [[t0, f0], [t1, f1]] = [curve[i - 1], curve[i]]
+    if (f0 >= 0 && f1 <= 0 && f0 !== f1) return t0 + ((t1 - t0) * f0) / (f0 - f1)
+  }
+  return null
+}
+
+/**
+ * What the chart of all stations has to show: every measured line and every crossing. The curves run
+ * a second to both sides, so next to measurements only their part around them is shown.
+ */
+export function commonExtent(lines: HeadLine[]): Extent | null {
+  if (!lines.length) return null
+  const measured = lines.map((line) => line.measurement).filter((m) => m !== undefined)
+  const curves = lines.flatMap((line) => line.curve)
+  const up = (hertz: number) => Math.ceil(hertz / 500) * 500
+  if (!measured.length) {
+    const [times, shifts] = [curves.map(([t]) => t), curves.map(([, f]) => f)]
+    return { begin: Math.min(...times), end: Math.max(...times), low: -up(-Math.min(...shifts)), high: up(Math.max(...shifts)) }
+  }
   const times = measured.flatMap((m) => [m.points[0][0], m.crossing])
   const top = Math.max(...measured.flatMap((m) => m.points.map((p) => p[1])))
-  return { begin: Math.min(...times) - 0.03, end: Math.max(...times) + 0.05, low: -300, high: Math.ceil(top / 500) * 500 }
+  if (!curves.length) return { begin: Math.min(...times) - 0.03, end: Math.max(...times) + 0.05, low: -300, high: up(top) }
+  times.push(...lines.map((line) => curveCrossing(line.curve)).filter((t) => t !== null))
+  return { begin: Math.min(...times) - 0.05, end: Math.max(...times) + 0.12, low: -1000, high: up(top) + 500 }
 }
 
 /** Round numbers between two limits, about `count` of them. */

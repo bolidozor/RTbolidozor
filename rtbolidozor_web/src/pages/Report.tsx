@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
+import type { GmnMatch } from '../lib/api'
 import { formatDate } from '../lib/time'
 import {
-  bestMeasurement, CAMERA_COLOR, cameraPieces, commonExtent, fittedLine, formatSlope, hasPreciseTime, METHOD_COLORS,
+  bestMeasurement, CAMERA_COLOR, cameraPieces, fittedLine, formatSlope, hasPreciseTime, METHOD_COLORS,
   METHOD_NAMES, METHODS, type MeteorReport, type Method, type ReportStation,
 } from '../lib/report'
 import { useJson } from '../lib/useJson'
+import HeadChart, { ExpectedHead } from './HeadChart'
 import DopplerPlot, { path, type Scale, type Zoom } from './DopplerPlot'
 import './Report.css'
 import { Notice } from './ui'
@@ -83,60 +85,6 @@ function StationRow({ station, folder, version, color, layers, separate, zoom, o
   )
 }
 
-/** All stations on one time scale, so that the delays between them can be seen. */
-function Together({ stations, colors }: { stations: ReportStation[]; colors: Record<string, string> }) {
-  const [zoom, setZoom] = useState(WHOLE)
-  const [hidden, setHidden] = useState<string[]>([])
-  const measured = stations.filter(bestMeasurement)
-  const extent = commonExtent(measured)
-  if (!extent) return null
-  const toggle = (name: string) => setHidden(hidden.includes(name) ? hidden.filter((h) => h !== name) : [...hidden, name])
-  const imprecise = measured.filter((station) => !hasPreciseTime(station))
-  return (
-    <section>
-      <h3>Head echo at all stations</h3>
-      <p className="muted">
-        The shift passes zero when the meteor flies through the reflection point of the station.
-        {imprecise.length > 0 &&
-          ` Without GPS time, so possibly shifted: ${imprecise.map((station) => station.name).join(', ')} (dashed).`}
-      </p>
-      <DopplerPlot label="Head echo at all stations" extent={extent} height={320} zoom={zoom} onZoom={setZoom}>
-        {(scale) =>
-          measured.filter((s) => !hidden.includes(s.station)).map((station) => {
-            const best = bestMeasurement(station)!
-            const color = colors[station.station]
-            const [first] = fittedLine(best)
-            return (
-              <g key={station.event}>
-                {best.points.map(([t, f]) => <circle key={t} cx={scale.x(t)} cy={scale.y(f)} r="1.8" fill={color} opacity="0.55" />)}
-                <path
-                  d={path([first, [best.crossing, 0]], scale)}
-                  stroke={color}
-                  strokeWidth="2"
-                  strokeDasharray={hasPreciseTime(station) ? undefined : '7 5'}
-                />
-                <circle cx={scale.x(best.crossing)} cy={scale.y(0)} r="5" fill={color} className="crossing" />
-              </g>
-            )
-          })
-        }
-      </DopplerPlot>
-      <div className="layers" role="group" aria-label="Stations in the chart">
-        {measured.map(({ station, name }) => (
-          <button key={station} type="button" aria-pressed={!hidden.includes(station)} onClick={() => toggle(station)}>
-            <span className="station-dot" style={{ background: colors[station] }} aria-hidden="true" /> {name}
-          </button>
-        ))}
-        {zoom !== WHOLE && (
-          <button type="button" onClick={() => setZoom(WHOLE)}>
-            Show all
-          </button>
-        )}
-      </div>
-    </section>
-  )
-}
-
 function Table({ report }: { report: MeteorReport }) {
   const crossings = report.stations.flatMap((s) => (hasPreciseTime(s) ? (bestMeasurement(s)?.crossing ?? []) : []))
   const first = crossings.length ? Math.min(...crossings) : null
@@ -191,7 +139,14 @@ function Table({ report }: { report: MeteorReport }) {
   )
 }
 
-export default function Report({ url, colors }: { url: string; colors: Record<string, string> }) {
+interface Props {
+  url: string
+  colors: Record<string, string>
+  names: Record<string, string>
+  match?: GmnMatch
+}
+
+export default function Report({ url, colors, names, match }: Props) {
   const { data: report, error } = useJson<MeteorReport>(url)
   const [hidden, setHidden] = useState<Layer[]>([])
   const [zoom, setZoom] = useState(WHOLE)
@@ -200,7 +155,15 @@ export default function Report({ url, colors }: { url: string; colors: Record<st
     const [address, query] = url.split('?')
     return [address.slice(0, address.lastIndexOf('/') + 1), query ? `?${query}` : '']
   }, [url])
-  if (!report) return <Notice error={!!error}>{error ? `The report could not be loaded: ${error}` : 'Loading the report…'}</Notice>
+  if (!report) {
+    if (!error) return <Notice>Loading the report…</Notice>
+    return (
+      <>
+        <Notice error>The report could not be loaded: {error}</Notice>
+        {match && <ExpectedHead match={match} colors={colors} names={names} />}
+      </>
+    )
+  }
 
   const layers: Layer[] = report.cameras ? [...METHODS, 'cameras'] : [...METHODS]
   const visible = new Set(layers.filter((layer) => !hidden.includes(layer)))
@@ -219,7 +182,7 @@ export default function Report({ url, colors }: { url: string; colors: Record<st
           ` The camera times are shifted by ${report.cameras.time_shift.toFixed(3).replace('-', '−')} s, the same for all stations.`}
       </p>
       {!heard && <p>No station recorded a measurable echo of the head.</p>}
-      <Together stations={report.stations} colors={colors} />
+      <HeadChart report={report} match={match} colors={colors} names={names} />
       {heard && <Table report={report} />}
 
       <div className="layers" role="group" aria-label="Lines in the pictures">

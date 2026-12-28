@@ -13,8 +13,15 @@ function doubt({ stations, speed_ratio }: GmnMatch) {
   return 'All reflections lie outside the part of the path that the cameras saw, so it may be a coincidence'
 }
 
+interface Props {
+  match: GmnMatch
+  colors?: Record<string, string>
+  /** False where the page draws the expected shift together with the measured one. */
+  doppler?: boolean
+}
+
 /** What the cameras of the Global Meteor Network know about a meteor that our stations heard. */
-export default function CameraPath({ match, colors }: { match: GmnMatch; colors?: Record<string, string> }) {
+export default function CameraPath({ match, colors, doppler = true }: Props) {
   const { trajectory, recordings } = match
   const chart = useMemo(() => dopplerChart(match, colors), [match, colors])
   const facts: [string, string][] = [
@@ -54,11 +61,15 @@ export default function CameraPath({ match, colors }: { match: GmnMatch; colors?
       {match.optical_lead !== null && (
         <p>The first reflection point lies {match.optical_lead.toFixed(2)} s before the part that the cameras saw.</p>
       )}
-      <h4>Expected Doppler shift of the head</h4>
-      <p className="muted">
-        Computed from the camera path, by time from its start. Dashed where the cameras did not see the meteor.
-      </p>
-      <ReactApexChart type="line" height={260} options={chart.options} series={chart.series} />
+      {doppler && (
+        <>
+          <h4>Expected Doppler shift of the head</h4>
+          <p className="muted">
+            Computed from the camera path, by time from its start. Dashed where the cameras did not see the meteor.
+          </p>
+          <ReactApexChart type="line" height={260} options={chart.options} series={chart.series} />
+        </>
+      )}
       <details>
         <summary>Reflections and measured speed</summary>
         <div className="scroll" tabIndex={0} role="region" aria-label="Reflections at every station">
