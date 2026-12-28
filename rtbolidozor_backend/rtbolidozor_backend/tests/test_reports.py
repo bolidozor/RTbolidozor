@@ -1,14 +1,16 @@
 """Mereni hlavy bez znalosti drahy a balicky pro reporty, na umelych zaznamech."""
 import json
 import os
+import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import numpy as np
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 
-from rtbolidozor_backend import head_echo, reports
+from rtbolidozor_backend import head_echo, reports, tasks
 from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET, RATE
 from rtbolidozor_backend.models import (CachedStats, Event, File, MultiStationEvent, Observatory, RecordingTime,
                                         Station)
@@ -151,3 +153,23 @@ class PackageTest(TestCase):
         with patch.object(reports, 'STORAGE_PROOF', '/neni'), self.assertRaises(RuntimeError):
             reports.make_recent()
         self.assertFalse(os.path.exists(self.target))
+
+
+class TaskTest(SimpleTestCase):
+    def run_task(self, code, output):
+        with patch.object(tasks, '_redis') as redis, patch.object(tasks.subprocess, 'run') as run:
+            redis.set.return_value = True
+            run.return_value = subprocess.CompletedProcess([], code, stdout=output)
+            return tasks.make_reports()
+
+    def test_result_comes_from_the_other_process(self):
+        self.assertEqual(self.run_task(0, 'Report x: ValueError\n{"made": 3}\n'), {'made': 3})
+        with self.assertRaisesRegex(RuntimeError, 'uloziste'):
+            self.run_task(1, 'RuntimeError: uloziste neni pripojene')
+
+    def test_command_lowers_only_its_own_priority(self):
+        with patch.object(reports, 'make_recent', return_value={'made': 0}) as make, \
+                patch('os.setpriority') as priority, patch('sys.stdout'):
+            call_command('make_reports', budget=5)
+        make.assert_called_once_with(5)
+        priority.assert_called_once()

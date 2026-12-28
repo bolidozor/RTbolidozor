@@ -1,7 +1,10 @@
 
 from django_q.tasks import async_task
 import time
+import json
 import signal
+import subprocess
+import sys
 from datetime import date, datetime, timedelta, timezone
 from collections import defaultdict
 from contextlib import contextmanager
@@ -295,17 +298,21 @@ def match_gmn(since=None):
 
 
 def make_reports():
-    """Kazdou pulhodinu: balicky pro reporty multibolidu, v jednom procesu s nizkou prioritou."""
+    """Kazdou pulhodinu: balicky pro reporty multibolidu, v jednom procesu s nizkou prioritou.
+
+    Ma vlastni proces: v kontejneru si proces prioritu snizi, ale zpatky uz ji zvysit nesmi,
+    a worker po teto uloze dela i jine.
+    """
     with task_lock('make_reports', timeout=2400) as acquired:
         if not acquired:
             return "skipped: already running"
-        priority = os.getpriority(os.PRIO_PROCESS, 0)
-        try:
-            os.setpriority(os.PRIO_PROCESS, 0, 15)
-            with task_timeout(2100, 'make_reports'):
-                return reports.make_recent()
-        finally:
-            os.setpriority(os.PRIO_PROCESS, 0, priority)    # proces pak dela i jine ulohy
+        manage = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'manage.py')
+        done = subprocess.run([sys.executable, manage, 'make_reports'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=2100)
+        print(done.stdout, flush=True)
+        if done.returncode:
+            raise RuntimeError(f'make_reports: {done.stdout[-2000:]}')
+        return json.loads(done.stdout.strip().splitlines()[-1])
 
 
 def run_meteor_clusterer():
