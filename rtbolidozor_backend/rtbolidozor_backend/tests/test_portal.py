@@ -134,7 +134,8 @@ class JobsPageTest(Pages):
             self.assertEqual(kwargs, parameters)
             with patch.object(tasks.gmn, 'match_recent') as match, patch.object(tasks, 'task_lock'):
                 tasks.match_gmn(**kwargs)
-            match.assert_called_once_with(since=date(2026, 2, 1) if parameters else None, count=parameters.get('nights'))
+            match.assert_called_once_with(since=date(2026, 2, 1) if parameters else None, count=parameters.get('nights'),
+                                          lock=tasks.night_lock)
             OrmQ.objects.all().delete()
 
     def test_wrong_parameters_start_nothing(self):
@@ -208,7 +209,7 @@ class DaysTest(TestCase):
 
     def test_whole_period_goes_through_the_queue(self):
         for name, work in (('index_days', '_index'), ('calibrate_days', '_calibrate'), ('regroup_days', '_regroup'),
-                           ('fill_in_days', '_fill_in')):
+                           ('fill_in_days', '_fill_in'), ('match_days', '_match')):
             days = []
             with patch.object(jobs, work, lambda start, end: days.append(f'{start.date()}')):
                 jobs.enqueue(name, 'sprava', day='2026-02-01', last='2026-02-03')

@@ -121,6 +121,9 @@ docker exec bolidozor-worker python3 manage.py shell -c "from rtbolidozor_backen
 Všechny noci od zvoleného data znovu: `match_gmn(since='2026-10-21')`, jen deset nocí od něj:
 `match_gmn(since='2026-10-21', nights=10)`. Totéž jde spustit na `/portal/tasks/`.
 
+Delší období páruje `match_days`, každou noc jako zvláštní úlohu. Období se dá rozdělit na několik řad, které běží vedle sebe:
+`from rtbolidozor_backend import jobs; jobs.enqueue('match_days', 'jmeno', day='2026-06-01', last='2026-06-30')`.
+
 ### Reporty multibolidů
 
 `tasks.make_reports` každou půlhodinu připraví balíčky dat pro report na stránce multibolidu, s kamerami i bez

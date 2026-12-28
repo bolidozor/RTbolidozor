@@ -59,6 +59,10 @@ def _fill_in(start, end):
         return tasks.backfill_params(date_from=start, date_to=end)
 
 
+def _match(start, end):
+    return tasks.match_gmn_night(start.date())
+
+
 def index_days(day, last, by):
     return _one_day(index_days, _index, day, last, by)
 
@@ -73,6 +77,10 @@ def regroup_days(day, last, by):
 
 def fill_in_days(day, last, by):
     return _one_day(fill_in_days, _fill_in, day, last, by)
+
+
+def match_days(day, last, by):
+    return _one_day(match_days, _match, day, last, by)
 
 
 # --- the list ----------------------------------------------------------------------------
@@ -158,6 +166,7 @@ JOBS = {job.func: job for job in (
     Job('regroup_days', 'Regroup multibolids', 'Groups events of each day again, with the times they have.', 1800, DaysForm),
     Job('fill_in_days', 'Fill in missing durations', 'Duration, frequency and magnitude from the meta.csv files.', 1800,
         DaysForm),
+    Job('match_days', 'Match older nights with GMN', 'Each night from noon UTC, in a task of its own.', 3500, DaysForm),
     Job('check_time_calibration', 'Nightly check of times', '', 0, startable=False),
     Job('weekly_reindex_and_backfill', 'Weekly indexing', '', 0, startable=False),
     Job('send_announcement', 'Message to station managers', '', 0, startable=False),

@@ -61,15 +61,37 @@ def spectrogram(signal):
     return frequencies[inside], (power / np.where(median > 0, median, np.inf) / 1.44).T
 
 
-def _strengths(frequencies, power, first_frame, trajectory, receiver, reflection, sign):
-    """Sila ozveny podel krivky pro kazdou rychlost a posun."""
+def _by_shifts(power, first_frame, reflection):
+    """Vykon [radek, zbytek, poradi, posun], kde posledni osa jsou vsechny SHIFTS hned za sebou v pameti.
+
+    Vraci ho s poctem sloupcu mezi dvema posuny a se sloupcem bodu odrazu pri prvnim z nich. Vykon je
+    zaroven interpolovany v case: zlomek sloupce je pro vsechny body krivky stejny.
+    """
     step = HOP / RATE
-    result = np.full((len(RATIOS), len(SHIFTS)), np.nan)
-    before = np.arange(-round(HEAD_SECONDS / step), 0) * step
+    every = round((SHIFTS[1] - SHIFTS[0]) / step)
+    column = (reflection.time - first_frame) / step
+    zero = int(np.floor(column))
+    late = column - zero
     capped = np.minimum(power, MAX_POWER)
-    shift_frames = np.round(SHIFTS / step).astype(int)
+    capped = (1 - late) * capped[:, :-1] + late * capped[:, 1:]
+    # Mimo zaznam jsou nuly, aby se dala cist cela krivka pri kazdem posunu
+    before = max(0, round(HEAD_SECONDS / step) - round(SHIFTS[0] / step) - zero)
+    after = max(0, zero + round(SHIFTS[-1] / step) - capped.shape[1]) + every
+    after += -(before + capped.shape[1] + after) % every
+    padded = np.pad(capped, ((0, 0), (before, after)))
+    ordered = padded.reshape(len(padded), -1, every).transpose(0, 2, 1).copy()
+    return (np.lib.stride_tricks.sliding_window_view(ordered, len(SHIFTS), axis=2), every,
+            zero + before + round(SHIFTS[0] / step), before, capped.shape[1])
+
+
+def _strengths(frequencies, by_shifts, trajectory, receiver, reflection, sign):
+    """Sila ozveny podel krivky pro kazdou rychlost a posun."""
+    power, every, zero, padding, columns = by_shifts
+    result = np.full((len(RATIOS), len(SHIFTS)), np.nan)
+    frames = np.arange(-round(HEAD_SECONDS * RATE / HOP), 0)
+    shift_frames = np.arange(len(SHIFTS)) * every
     for i, ratio in enumerate(RATIOS):
-        distances = reflection.distance + ratio * trajectory.average_speed * before
+        distances = reflection.distance + ratio * trajectory.average_speed * frames * HOP / RATE
         shift = doppler(trajectory, receiver, distances, ratio * trajectory.initial_speed)
         visible = (abs(shift) > HEAD_HZ[0]) & (abs(shift) < HEAD_HZ[1])
         if visible.sum() < MIN_FRAMES:
@@ -77,19 +99,15 @@ def _strengths(frequencies, power, first_frame, trajectory, receiver, reflection
         row = (sign * shift[visible] - frequencies[0]) / (frequencies[1] - frequencies[0])
         low = np.floor(row).astype(int)
         part = row - low
-        column = (reflection.time - first_frame + before[visible]) / step
-        base = np.floor(column).astype(int)
-        late = float(column[0] - base[0])
-        columns = base + shift_frames[:, None]
-        ok = (columns >= 0) & (columns < power.shape[1] - 1)
-        columns = np.clip(columns, 0, power.shape[1] - 2)
-        values = sum(weight * ((1 - part) * capped[low, columns + c] + part * capped[low + 1, columns + c])
-                     for c, weight in ((0, 1 - late), (1, late)))
-        count = ok.sum(1)
+        column = zero + frames[visible]
+        order, rest = np.divmod(column, every)
+        total = (1 - part) @ power[low, rest, order] + part @ power[low + 1, rest, order]
+        # Kolik bodu krivky lezi pri kterem posunu uvnitr zaznamu
+        count = (np.searchsorted(column, padding + columns - shift_frames)
+                 - np.searchsorted(column, padding - shift_frames))
         usable = count >= MIN_FRAMES
-        mean = (values * ok).sum(1)[usable] / count[usable]
         # Sousedni okna se prekryvaji, nezavisle je asi kazde osme
-        result[i, usable] = (mean - 1) * np.sqrt(count[usable] / 8)
+        result[i, usable] = (total[usable] / count[usable] - 1) * np.sqrt(count[usable] / 8)
     return result
 
 
@@ -100,8 +118,8 @@ def measure_head(cut, trajectory, receiver, reflection):
         return None
     frequencies, power = spectrogram(signal)
     first_frame = first + WINDOW / 2 / RATE
-    real, mirrored = (_strengths(frequencies, power, first_frame, trajectory, receiver, reflection, sign)
-                      for sign in (1, -1))
+    by_shifts = _by_shifts(power, first_frame, reflection)
+    real, mirrored = (_strengths(frequencies, by_shifts, trajectory, receiver, reflection, sign) for sign in (1, -1))
     if not np.isfinite(real).any() or not np.isfinite(mirrored).any():
         return None
     i, j = np.unravel_index(np.nanargmax(real), real.shape)

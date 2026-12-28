@@ -1,6 +1,7 @@
 """Parovani s GMN na umelych drahach: geometrie, hledani nahravek, Doppler a API."""
 import os
 import tempfile
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -284,6 +285,15 @@ class MatchTest(TestCase):
                                   (9, ['2026-08-12', '2026-08-11', '2026-08-10'])):
                 self.assertEqual(list(gmn.match_recent(now=now, since=date(2026, 8, 10), count=count)), nights)
             self.assertIn('2026-08-12', CachedStats.objects.get(key='gmn_nights').data)
+            # Zapis jine ulohy z doby parovani zustane a noc, kterou paruje jina uloha, se vynecha
+            def other_task(night, *args):
+                gmn._save_night('2026-06-01', {}, now)
+                return {'trajectories': 1}
+            with patch.object(gmn, 'match_night', side_effect=other_task) as match:
+                gmn.match_recent(now=now, since=date(2026, 8, 12), lock=lambda night: nullcontext(True))
+                self.assertTrue({'2026-06-01', '2026-08-12'} <= set(CachedStats.objects.get(key='gmn_nights').data))
+                gmn.match_recent(now=now, since=date(2026, 8, 12), lock=lambda night: nullcontext(False))
+                self.assertEqual(match.call_count, 1)
             # Prazdny soubor shody nesmaze
             pages[gmn.DAILY_URL + name] = ''
             gmn.match_recent(now=now)

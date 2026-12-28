@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
 
@@ -63,9 +64,10 @@ def _fetch(url, path=None):
             return f.read().decode('utf-8', 'replace')
     if path:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + '.part', 'wb') as f:
+        part = f'{path}.{os.getpid()}.part'      # sousedni noci se mohou parovat soucasne
+        with open(part, 'wb') as f:
             f.write(data)
-        os.replace(path + '.part', path)
+        os.replace(part, path)
         if modified:
             when = datetime.strptime(modified, '%a, %d %b %Y %H:%M:%S GMT').replace(tzinfo=timezone.utc).timestamp()
             os.utime(path, (when, when))
@@ -336,10 +338,23 @@ def nights_to_match(now, done):
     return nights + sorted(older - set(nights), reverse=True)
 
 
-def match_recent(budget=2400, now=None, since=None, count=None):
+def _save_night(night, counts, now):
+    """Zapise jen svou noc; ostatni mezitim mohou zapisovat jine ulohy."""
+    with transaction.atomic():
+        row = CachedStats.objects.select_for_update().get(key=NIGHTS_KEY)
+        row.data[f'{night}'] = {**counts, 'checked_at': now.isoformat()}
+        row.save()
+
+
+def _no_lock(night):
+    return nullcontext(True)
+
+
+def match_recent(budget=2400, now=None, since=None, count=None, lock=_no_lock):
     """Sparuje noci, ktere to potrebuji; co se nestihne, zbyde na pristi beh.
 
-    Se since (datum) sparuje vsechny noci od nej, s count jen tolik prvnich.
+    Se since (datum) sparuje vsechny noci od nej, s count jen tolik prvnich. Noc, jejiz lock(noc)
+    drzi jina uloha, vynecha.
     """
     now = now or datetime.now(timezone.utc)
     began = time.monotonic()
@@ -356,18 +371,18 @@ def match_recent(budget=2400, now=None, since=None, count=None):
         if time.monotonic() - began > budget:
             print(f'GMN: cas vyprsel, na dalsi beh zbyva noc {night} a dalsi', flush=True)
             break
-        trajectories = load_night(night, files)
-        # Prazdna noc muze znamenat vypadek GMN, starsi shody kvuli ni nemizi
-        if not trajectories:
-            results[f'{night}'] = 'zadne drahy'
-            if (now.date() - night).days <= RECENT_NIGHTS:
+        with lock(night) as acquired:
+            if not acquired:
+                results[f'{night}'] = 'paruje ji jina uloha'
                 continue
-            counts = {'trajectories': 0}
-        else:
-            counts = match_night(night, trajectories, places)
-        results[f'{night}'] = counts
-        row.data[f'{night}'] = {**counts, 'checked_at': now.isoformat()}
-        row.save()
+            trajectories = load_night(night, files)
+            # Prazdna noc muze znamenat vypadek GMN, starsi shody kvuli ni nemizi
+            if not trajectories and (now.date() - night).days <= RECENT_NIGHTS:
+                results[f'{night}'] = 'zadne drahy'
+                continue
+            counts = match_night(night, trajectories, places) if trajectories else {'trajectories': 0}
+            results[f'{night}'] = counts
+            _save_night(night, counts, now)
         print(f'GMN {night}: {counts}', flush=True)
     clean_cache()
     return results

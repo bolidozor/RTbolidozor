@@ -303,7 +303,17 @@ def match_gmn(since=None, nights=None):
         if not acquired:
             return "skipped: already running"
         with task_timeout(3300, 'match_gmn'):
-            return gmn.match_recent(since=since and date.fromisoformat(since), count=nights)
+            return gmn.match_recent(since=since and date.fromisoformat(since), count=nights, lock=night_lock)
+
+
+def night_lock(night):
+    return task_lock(f'match_gmn_{night}', timeout=3600)
+
+
+def match_gmn_night(night):
+    """Jedna noc od poledne; ruzne noci se mohou parovat soucasne, i kdyz zrovna bezi match_gmn."""
+    with task_timeout(3300, 'match_gmn_night'):
+        return gmn.match_recent(since=night, count=1, lock=night_lock)
 
 
 def make_reports(budget=None, processes=None):
