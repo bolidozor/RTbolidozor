@@ -182,6 +182,7 @@ TABLES = {
             Column('Cameras (GMN)', lambda row: ', '.join(
                 f"{match.trajectory.shower or 'sporadic'}, {match.grade}" for match in row.gmn_matches.all())),
             Column('Changed', lambda row: _time(row.changed_at, 'minutes')),
+            Column('', lambda row: 'Mark heads', lambda row: f"{reverse('marks')}?multibolid={row.pk}", edit=True),
             Column('', lambda row: 'Edit', _admin, edit=True),
         ], day_field='timestamp', choices=[('status', 'Status', MultiStationEvent.STATUS_CHOICES)],
         station=lambda rows, station: rows.filter(pk__in=MultiStationEvent.events.through.objects.filter(

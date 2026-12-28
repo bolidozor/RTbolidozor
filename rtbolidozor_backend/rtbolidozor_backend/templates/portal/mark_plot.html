@@ -1,0 +1,176 @@
+<style>
+.plot { position: relative; background: #000; border-radius: 8px; overflow: hidden; }
+.plot svg { display: block; width: 100%; height: 460px; user-select: none; -webkit-user-select: none; }
+.plot.drawing svg { touch-action: none; cursor: crosshair; }
+.plot text { fill: var(--muted); font: 12px system-ui, sans-serif; }
+.plot .state { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; pointer-events: none; }
+.plot .handle { fill: transparent; stroke: var(--yellow); stroke-width: 2; cursor: grab; }
+.plot .handle:focus-visible { outline: none; stroke: #fff; stroke-width: 4; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.tools button { padding: 6px 14px; min-height: 40px; font-weight: 500; }
+.tools button[aria-pressed=true] { background: var(--surface); border-color: var(--yellow); }
+.tools button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 600px) { .plot svg { height: 340px; } }
+</style>
+<div class="tools">
+  <button type="button" class="plain" data-view="near">Near the carrier</button>
+  <button type="button" class="plain" data-view="whole">Whole range</button>
+  <button type="button" class="plain" id="earlier">← Earlier</button>
+  <button type="button" class="plain" id="later">Later →</button>
+  <button type="button" class="plain" id="hide" aria-pressed="false">Hide the lines</button>
+  {% if drawing %}<button type="button" class="plain" id="bend">Add a bend</button>
+  <button type="button" class="plain" id="clear">Remove the line</button>{% endif %}
+</div>
+<div class="plot{% if drawing %} drawing{% endif %}" id="plot"><svg role="{% if drawing %}group{% else %}img{% endif %}" aria-label="Spectrogram: shift from GRAVES against time"></svg><p class="state" id="state" role="status"></p></div>
+{{ plot|json_script:"plot-data" }}
+<script>
+(() => {
+const data = JSON.parse(document.getElementById('plot-data').textContent), drawing = {{ drawing|yesno:"true,false" }}
+const box = document.getElementById('plot'), svg = box.querySelector('svg'), state = document.getElementById('state')
+const LEFT = 52, RIGHT = 10, TOP = 10, BOTTOM = 34
+let view = data.view || 'near', begin = data.begin, points = data.points || [], hidden = false, held = null, shownPicture = ''
+const field = name => document.querySelector(`[name=${name}]`)
+if (drawing) {
+  view = field('view').value || view
+  try { points = JSON.parse(field('points').value || '[]') } catch { points = [] }
+  if (!Array.isArray(points)) points = []
+}
+
+const range = () => data.views[view]
+const size = () => ({width: svg.clientWidth || 600, height: svg.clientHeight || 460})
+const toSeconds = sample => (sample - data.first) / data.rate
+const toSample = seconds => seconds * data.rate + data.first
+const x = sample => LEFT + (toSeconds(sample) - begin) / range().seconds * (size().width - LEFT - RIGHT)
+const y = shift => TOP + (range().high - shift) / (range().high - range().low) * (size().height - TOP - BOTTOM)
+const add = (name, attributes, text) => {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', name)
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value)
+  if (text !== undefined) element.textContent = text
+  svg.append(element)
+  return element
+}
+const at = event => {
+  const {width, height} = size(), area = svg.getBoundingClientRect()
+  const px = Math.min(width - RIGHT, Math.max(LEFT, event.clientX - area.left))
+  const py = Math.min(height - BOTTOM, Math.max(TOP, event.clientY - area.top))
+  return [toSample(begin + (px - LEFT) / (width - LEFT - RIGHT) * range().seconds),
+          range().high - (py - TOP) / (height - TOP - BOTTOM) * (range().high - range().low)]
+}
+const steps = (from, to, count) => {
+  const rough = (to - from) / count, power = 10 ** Math.floor(Math.log10(rough))
+  const step = [1, 2, 5, 10].map(n => n * power).find(n => n >= rough)
+  const all = []
+  for (let i = Math.ceil(from / step); i * step <= to + 1e-9; i++) all.push(+(i * step).toFixed(6))
+  return all
+}
+
+function load() {
+  const address = `${data.picture}?view=${view}&begin=${begin.toFixed(3)}`
+  if (address === shownPicture) return
+  shownPicture = address
+  state.textContent = 'Loading the picture…'
+  const image = new Image()
+  image.onload = () => { if (address === shownPicture) { state.textContent = ''; image.isReady = true; draw() } }
+  image.onerror = () => { if (address === shownPicture) state.textContent = 'There is no recording at this time.' }
+  image.src = address
+  picture = image
+}
+let picture = null
+
+function draw() {
+  const {width, height} = size(), {seconds, low, high} = range()
+  const focused = document.activeElement?.dataset?.point
+  svg.replaceChildren()
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
+  if (picture?.isReady) add('image', {href: picture.src, x: LEFT, y: TOP, width: width - LEFT - RIGHT, height: height - TOP - BOTTOM, preserveAspectRatio: 'none'})
+  for (const t of steps(begin, begin + seconds, width < 500 ? 4 : 8)) if (x(toSample(t)) < width - 14) add('text', {x: x(toSample(t)), y: height - 14, 'text-anchor': 'middle'}, `${t} s`)
+  for (const f of steps(low, high, 7)) add('text', {x: LEFT - 6, y: y(f) + 4, 'text-anchor': 'end'}, String(f).replace('-', '−'))
+  add('line', {x1: LEFT, x2: width - RIGHT, y1: y(0), y2: y(0), stroke: '#fff', 'stroke-opacity': .25})
+  if (!hidden) {
+    const result = data.result
+    if (result?.line) {
+      for (const [t, f] of result.points) add('circle', {cx: x(t), cy: y(f), r: 1.8, fill: '#6fd6a3'})
+      const [[t1, f1], [t2, f2]] = result.line, parts = result.heard.length
+      const part = i => [x(t1 + (t2 - t1) * i / parts), y(f1 + (f2 - f1) * i / parts)]
+      result.heard.forEach((heard, i) => {
+        const [a, b] = [part(i), part(i + 1)]
+        add('line', {x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#6fd6a3', 'stroke-width': 2, 'stroke-dasharray': heard ? 'none' : '2 5'})
+      })
+      add('circle', {cx: x(result.crossing), cy: y(0), r: 5, fill: 'none', stroke: '#6fd6a3', 'stroke-width': 2})
+    }
+    if (points.length) add('polyline', {points: points.map(([t, f]) => `${x(t)},${y(f)}`).join(' '), fill: 'none', stroke: '#fddc9a', 'stroke-width': 1.5, 'stroke-dasharray': drawing ? 'none' : '7 5'})
+    if (drawing) points.forEach(([t, f], i) => add('circle', {class: 'handle', cx: x(t), cy: y(f), r: 9, tabindex: 0, 'data-point': i, role: 'button',
+      'aria-label': `Point ${i + 1}: ${toSeconds(t).toFixed(3)} s, ${Math.round(f)} Hz. Arrows move it.`}))
+  }
+  if (focused !== undefined) svg.querySelector(`[data-point="${focused}"]`)?.focus()
+  for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', button.dataset.view === view)
+  document.getElementById('earlier').disabled = begin <= 0
+  document.getElementById('later').disabled = begin + seconds / 2 >= data.length
+  if (drawing) {
+    document.getElementById('bend').disabled = points.length < 2
+    document.getElementById('bend').textContent = points.length > 2 ? 'Remove the bend' : 'Add a bend'
+    document.getElementById('clear').disabled = !points.length
+    field('points').value = JSON.stringify(points)
+    field('view').value = view
+  }
+}
+const go = seconds => { begin = Math.min(data.length - .1, Math.max(0, begin + seconds)); load(); draw() }
+
+for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => {
+  const middle = points.length ? (toSeconds(points[0][0]) + toSeconds(points.at(-1)[0])) / 2 : begin + range().seconds / 2
+  view = button.dataset.view
+  begin = Math.max(0, middle - range().seconds / 2)
+  load(); draw()
+})
+document.getElementById('earlier').addEventListener('click', () => go(-range().seconds / 2))
+document.getElementById('later').addEventListener('click', () => go(range().seconds / 2))
+document.getElementById('hide').addEventListener('click', event => {
+  hidden = !hidden
+  event.currentTarget.setAttribute('aria-pressed', hidden)
+  draw()
+})
+if (drawing) {
+  document.getElementById('clear').addEventListener('click', () => { points = []; draw() })
+  document.getElementById('bend').addEventListener('click', () => {
+    const [a, b] = [points[0], points.at(-1)]
+    points = points.length > 2 ? [a, b] : [a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]
+    draw()
+  })
+  svg.addEventListener('pointerdown', event => {
+    if (event.button) return
+    event.preventDefault()
+    if (hidden) document.getElementById('hide').click()
+    if (event.target.dataset.point !== undefined) held = points[event.target.dataset.point]
+    else {
+      held = at(event)
+      points = [at(event), held]
+      const head = document.querySelector('[name=kind][value=head]')
+      if (!head.checked) { head.checked = true; head.dispatchEvent(new Event('change', {bubbles: true})) }
+    }
+    svg.setPointerCapture(event.pointerId)
+    draw()
+  })
+  svg.addEventListener('pointermove', event => { if (held) { [held[0], held[1]] = at(event); draw() } })
+  const release = () => {
+    if (!held) return
+    held = null
+    points.sort((a, b) => a[0] - b[0])
+    if (Math.hypot(x(points[0][0]) - x(points.at(-1)[0]), y(points[0][1]) - y(points.at(-1)[1])) < 6) points = []    // a click, not a line
+    draw()
+  }
+  svg.addEventListener('pointerup', release)
+  svg.addEventListener('pointercancel', release)
+  svg.addEventListener('keydown', event => {
+    const point = points[event.target.dataset.point], move = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[event.key]
+    if (!point || !move) return
+    event.preventDefault()
+    point[0] += move[0] * .002 * data.rate
+    point[1] += move[1] * 10
+    draw()
+  })
+}
+new ResizeObserver(draw).observe(svg)
+load()
+draw()
+})()
+</script>

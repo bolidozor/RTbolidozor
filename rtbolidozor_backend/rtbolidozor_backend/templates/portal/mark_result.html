@@ -1,0 +1,28 @@
+{% extends "portal/base.html" %}
+{% block title %}Mark heads{% endblock %}
+{% block page %}
+{% with measured=mark.result %}
+<h1>{% if not measured %}Saved: {{ mark.get_kind_display|lower }}
+{% elif measured.status == 'measured' %}The head falls by {{ measured.slope|floatformat:0 }} ± {{ measured.error|floatformat:0 }} Hz/s
+{% elif measured.status == 'trail' %}This looks like a trail
+{% elif measured.status == 'short' %}The echo is there, but its slope cannot be measured
+{% else %}No echo was found along your line{% endif %}</h1>
+<p>{{ event.station.name }}, {{ event.obs_start_time|date:"j N Y, H:i:s" }} UTC.
+{% if detected %}The detector found a head here too: {{ detected.slope|floatformat:0 }} ± {{ detected.error|floatformat:0 }} Hz/s.
+{% elif detected is False %}The detector found no head here.{% else %}The detector has not seen this recording yet.{% endif %}</p>
+{% if measured.status == 'measured' %}
+<p class="help">Your line is dashed. The green one was measured in the recording; it is dotted where the echo does not stand out of the noise,
+and the circle is the reflection. The error is only statistical.{% if measured.near_carrier %} <strong>Only the part near the carrier is marked, where a trail can make the slope look smaller.</strong>{% endif %}</p>
+{% elif measured %}<p class="help">Your mark is saved, but no number is taken from it.
+{% if measured.status == 'trail' %}A steady echo fits the recording better than a falling one.{% elif measured.status == 'noise' %}Lines drawn elsewhere, where only noise is, are just as strong ({{ measured.strength|default:"–" }} against {{ measured.noise|default:"–" }}).{% endif %}</p>{% endif %}
+{% include "portal/mark_plot.html" with drawing=False %}
+{% if measured.status == 'measured' %}
+<form method="post" action="{% url 'marks_judge' mark.pk %}" class="tools">{% csrf_token %}
+<span style="align-self: center">Does the green line lie on the echo?</span>
+<button class="plain" name="fits" value="yes" aria-pressed="{{ mark.fits|yesno:'true,false,false' }}">Yes</button>
+<button class="plain" name="fits" value="no" aria-pressed="{{ mark.fits|yesno:'false,true,false' }}">No</button>
+</form>{% endif %}
+{% endwith %}
+<div class="pages"><a href="{% url 'marks' %}{% if multibolid %}?multibolid={{ multibolid }}{% endif %}"><strong>Next picture</strong></a>
+<a href="{% url 'marks_event' event.pk %}">Mark this one again</a></div>
+{% endblock %}

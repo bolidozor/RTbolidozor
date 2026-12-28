@@ -1,0 +1,26 @@
+{% extends "portal/base.html" %}
+{% block title %}Mark heads{% endblock %}
+{% block page %}
+<style>
+.answers { display: flex; flex-wrap: wrap; gap: 0 32px; margin-top: 16px; }
+fieldset { border: 0; margin: 0 0 16px; padding: 0; }
+legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+fieldset label { display: inline-flex; gap: 8px; align-items: center; min-height: 40px; margin-right: 18px; cursor: pointer; }
+fieldset label > input { width: 18px; height: 18px; accent-color: var(--yellow); }
+fieldset div { display: inline; }
+</style>
+<h1>Is there an echo of the head?</h1>
+<p>{{ event.station.name }}, {{ event.obs_start_time|date:"j N Y, H:i:s" }} UTC. <span class="muted">You have marked {{ count }} so far.</span></p>
+<p class="help">The head falls from the upper left to the carrier at 0 Hz, sometimes below it. The trail is a steady echo at the carrier.
+If you see a head, draw a line along it, from its faint beginning to its end. Two points are enough, add a bend if it is curved. A fast head begins above this picture: look at the whole range.</p>
+{% if again %}<p class="help">You have already marked this recording. The new answer is saved next to the first one.</p>{% endif %}
+<form method="post">{% csrf_token %}{{ form.points }}{{ form.view }}
+{% include "portal/mark_plot.html" with drawing=True %}
+{{ form.non_field_errors }}{{ form.points.errors }}
+<div class="answers">
+<fieldset><legend>{{ form.kind.label }}</legend>{{ form.kind }}{{ form.kind.errors }}</fieldset>
+<fieldset><legend>{{ form.sure.label }}</legend>{{ form.sure }}{{ form.sure.errors }}</fieldset>
+</div>
+<button>Save</button> <a href="{% url 'marks' %}" style="margin-left: 16px">Another picture</a>
+</form>
+{% endblock %}
