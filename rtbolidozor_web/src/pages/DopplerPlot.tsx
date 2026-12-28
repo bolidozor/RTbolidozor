@@ -67,6 +67,8 @@ export default function DopplerPlot({ label, extent, picture, height, zoom, onZo
     setDrag(null)
     if (to - from > SMALLEST_ZOOM * (zoom[1] - zoom[0]) && to - from > SMALLEST_ZOOM / 2) onZoom([from, to])
   }
+  const times = ticks(begin, end, Math.max(2, Math.floor((right - LEFT) / 55)))
+  const shifts = ticks(extent.low, extent.high, 5)
   const shown = pointer && {
     time: begin + ((pointer.x - LEFT) / (right - LEFT)) * (end - begin),
     shift: extent.high - ((pointer.y - TOP) / (bottom - TOP)) * (extent.high - extent.low),
@@ -112,19 +114,23 @@ export default function DopplerPlot({ label, extent, picture, height, zoom, onZo
           )}
           {pointer && <path d={`M${pointer.x} ${TOP}V${bottom}M${LEFT} ${pointer.y}H${right}`} className="cross" />}
         </g>
-        {ticks(begin, end, Math.max(2, Math.floor((right - LEFT) / 55))).map((t) => (
+        {times.map((t, i) => (
           <text key={t} x={scale.x(t)} y={bottom + 16} textAnchor="middle">
             {Number(t.toFixed(3))}
+            {i === times.length - 1 && ' s'}
           </text>
         ))}
-        {ticks(extent.low, extent.high, 5).map((f) => (
+        {shifts.map((f, i) => (
           <text key={f} x={LEFT - 6} y={scale.y(f) + 4} textAnchor="end">
             {f / 1000}
+            {i === shifts.length - 1 && ' kHz'}
           </text>
         ))}
-        <text x={LEFT} y={height - 3} className="reading">
-          {shown ? `${shown.time.toFixed(4)} s, ${Math.round(shown.shift)} Hz` : 's, kHz'}
-        </text>
+        {shown && (
+          <text x={LEFT} y={height - 3} className="reading">
+            {`${shown.time.toFixed(4)} s, ${Math.round(shown.shift)} Hz`}
+          </text>
+        )}
       </svg>
     </div>
   )
