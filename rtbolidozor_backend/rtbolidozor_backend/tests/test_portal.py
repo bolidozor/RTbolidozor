@@ -310,7 +310,8 @@ class LogTest(Pages):
                 "task_logs.end('done')\nprint('after')\ntask_logs.begin('abc', 'again')\n")
         shell = subprocess.run([sys.executable, 'manage.py', 'shell', '-v', '0', '-c', code], capture_output=True, text=True, timeout=60,
                                env={**os.environ, 'TASK_LOGS_DIR': self.logs}, cwd=os.path.dirname(os.path.dirname(tasks.__file__)))
-        self.assertEqual(shell.stdout, 'before\nafter\n', shell.stderr)
+        # The shell uses the real database, not the one of the tests; when it is empty, a message about it comes first
+        self.assertRegex(shell.stdout, r'(^|\n)before\nafter\n$', shell.stderr)
         lines = [re.sub(r'^--- .* UTC: ', '--- ', line) for line in task_logs.read('abc').splitlines()]
         self.assertEqual(lines, ['--- work(a=1)', 'from the task', 'from a program', 'an error', '--- done', '--- again'])
 
