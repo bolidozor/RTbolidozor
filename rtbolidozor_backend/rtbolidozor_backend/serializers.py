@@ -120,7 +120,7 @@ class GmnMatchSerializer(serializers.ModelSerializer):
 
 class MultiStationEventSerializer(serializers.ModelSerializer):
     events = EventSerializer(many=True)
-    gmn = GmnMatchSerializer(source='shown_gmn_matches', many=True)
+    gmn = GmnMatchSerializer(source='gmn_matches', many=True)
     metadata = MetadataField()
 
     class Meta:

@@ -145,10 +145,6 @@ class MatchTest(TestCase):
         t, period = trajectory(), (T0 - timedelta(minutes=5), T0 + timedelta(minutes=5))
         for station in ('DDMTREBIC-R4', 'JHSPILKA-R1'):
             self.recording(station, t, duration=1)
-        multibolids.recompute(*period)
-        gmn.match_night(NIGHT, [t])
-        self.assertFalse(MultiStationEvent.objects.exists())        # dve stanice nestaci
-
         self.recording('FLZ-R0', t, delay=-.6, duration=2.4)     # moc pozdeji nez ostatni
         multibolids.recompute(*period)
         self.assertFalse(MultiStationEvent.objects.exists())
@@ -181,6 +177,39 @@ class MatchTest(TestCase):
         multibolids.recompute(*period)
         self.assertEqual(MultiStationEvent.objects.get().status, 'precise')
 
+    def test_candidate_makes_a_multibolid_that_stays(self):
+        t, period = trajectory(), (T0 - timedelta(minutes=5), T0 + timedelta(minutes=5))
+        events = [self.recording(station, t, duration=.1) for station in ('DDMTREBIC-R4', 'JHSPILKA-R1')]
+        gmn.match_night(NIGHT, [t])
+        match, multibolid = GmnMatch.objects.get(), MultiStationEvent.objects.get()
+        self.assertEqual((match.grade, match.multibolid, multibolid.status), ('candidate', multibolid, 'precise'))
+        self.assertEqual(multibolids.recompute(*period)['unchanged'], 1)
+        # Prepocet, ktery vidi jen jednu z nahravek, ho necha byt
+        times = sorted(e.corrected_start_time for e in events)
+        multibolids.recompute(times[0] + multibolids.MARGIN + (times[1] - times[0]) / 2, period[1])
+        multibolid.refresh_from_db()
+        self.assertEqual((multibolid.status, multibolid.events.count()), ('precise', 2))
+
+        # Treti stanice shodu vylepsi, adresa zustane
+        self.recording('FLZ-R0', t, duration=.1)
+        gmn.match_night(NIGHT, [t])
+        match, same = GmnMatch.objects.get(), MultiStationEvent.objects.get()
+        self.assertEqual((match.grade, match.multibolid, same.pk, same.events.count()), ('probable', same, multibolid.pk, 3))
+
+    def test_candidate_joins_a_multibolid_with_one_of_its_recordings(self):
+        t = trajectory()
+        shared = self.recording('DDMTREBIC-R4', t)
+        self.recording('JHSPILKA-R1', t, delay=-3)
+        nowhere = Observatory.objects.create(identifier='X', name='X', location='', latitude=0, longitude=0)
+        for station in 'AB':
+            Station.objects.create(identifier=station, name=station, observatory=nowhere)
+            Event.objects.create(station_id=station, obs_start_time=T0, duration=5, time_source='gps',
+                                 corrected_start_time=shared.corrected_start_time - timedelta(seconds=1))
+        multibolids.recompute(T0 - timedelta(minutes=5), T0 + timedelta(minutes=5))
+        gmn.match_night(NIGHT, [t])
+        self.assertEqual((GmnMatch.objects.get().grade, GmnMatch.objects.get().multibolid),
+                         ('candidate', MultiStationEvent.objects.get()))
+
     def test_match_with_a_missing_multibolid_is_repaired(self):
         t = trajectory()
         for station in ('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0'):
@@ -199,7 +228,7 @@ class MatchTest(TestCase):
         gmn.match_night(NIGHT, [t])
         self.assertEqual(GmnMatch.objects.get().multibolid, MultiStationEvent.objects.get())
 
-    def test_api_shows_only_good_matches(self):
+    def test_api(self):
         good, weak = trajectory(), trajectory(identifier='weak', when=T0 + timedelta(minutes=10), shower='...')
         for station in ('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0'):
             self.recording(station, good)
@@ -210,8 +239,10 @@ class MatchTest(TestCase):
         self.assertEqual(GmnMatch.objects.count(), 2)
 
         result = self.client.get('/api/v1/gmnMatch/').json()
-        self.assertEqual([m['trajectory']['identifier'] for m in result['results']], [good.identifier])
-        curve = result['results'][0]['recordings'][0]['curve']
+        self.assertEqual([(m['trajectory']['identifier'], m['grade']) for m in result['results']],
+                         [('weak', 'candidate'), (good.identifier, 'probable')])
+        self.assertEqual(self.client.get('/api/v1/gmnMatch/', {'grade': 'probable'}).json()['count'], 1)
+        curve = result['results'][1]['recordings'][0]['curve']
         self.assertEqual(curve[20][0], 0)
         self.assertLess(abs(curve[20][1]), 20)
         self.assertEqual(self.client.get('/api/v1/gmnMatch/', {'shower': 'GEM'}).json()['count'], 0)
@@ -219,9 +250,9 @@ class MatchTest(TestCase):
 
         with self.assertNumQueries(7):
             groups = self.client.get('/api/v1/multiStationEvent/?gmn=1').json()['results']
-        self.assertEqual([g['gmn'][0]['trajectory']['shower'] for g in groups], ['PER'])
+        self.assertEqual([g['gmn'][0]['grade'] for g in groups], ['candidate', 'probable'])
         lines = self.client.get('/api/v1/gmnMatch.csv').content.decode().splitlines()
-        self.assertEqual(len(lines), 2 + 3)
+        self.assertEqual(len(lines), 2 + 2 + 3)
         self.assertIn('CC BY 4.0', lines[0])
 
     def test_nights(self):

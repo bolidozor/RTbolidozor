@@ -7,6 +7,12 @@ import { formatPreciseClock } from '../lib/time'
 
 const percent = (ratio: number | null) => (ratio === null ? 'not measurable' : `${Math.round(ratio * 100)} %`)
 
+function doubt({ stations, speed_ratio }: GmnMatch) {
+  if (stations < 3) return 'Only two stations heard it at the right time, so it may be a coincidence'
+  if (speed_ratio !== null) return 'The speed measured from the echo differs from the cameras'
+  return 'All reflections lie outside the part of the path that the cameras saw, so it may be a coincidence'
+}
+
 /** What the cameras of the Global Meteor Network know about a meteor that our stations heard. */
 export default function CameraPath({ match, colors }: { match: GmnMatch; colors?: Record<string, string> }) {
   const { trajectory, recordings } = match
@@ -26,6 +32,10 @@ export default function CameraPath({ match, colors }: { match: GmnMatch; colors?
         {match.grade === 'confirmed' ? (
           <span className="status good" title="The speed measured from the echo agrees with the cameras">
             speed confirmed
+          </span>
+        ) : match.grade === 'candidate' ? (
+          <span className="status warning" title={doubt(match)}>
+            uncertain
           </span>
         ) : (
           <span className="status warning" title="Time and place agree, the speed could not be measured from the echo">

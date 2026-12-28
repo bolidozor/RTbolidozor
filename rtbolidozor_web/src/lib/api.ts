@@ -90,7 +90,7 @@ export interface GmnRecording {
 
 export interface GmnMatch {
   trajectory: GmnTrajectory
-  grade: 'confirmed' | 'probable'
+  grade: 'confirmed' | 'probable' | 'candidate'
   stations: number
   /** Speed of the head echo divided by the speed from the cameras. */
   speed_ratio: number | null

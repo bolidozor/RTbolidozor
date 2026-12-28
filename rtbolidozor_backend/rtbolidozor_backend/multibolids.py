@@ -10,7 +10,7 @@ from django.db import connection, transaction
 from django.db.models import Max, Min, Prefetch
 
 from .metadata import combine
-from .models import CachedStats, Event, GmnRecording, MultiStationEvent
+from .models import CachedStats, Event, GmnMatch, GmnRecording, MultiStationEvent
 
 MIN_STATIONS = 3
 EXACT_SPREAD = 1.0          # [s] mezi prvnim a poslednim zacatkem, kdyz maji vsechny zaznamy overeny cas
@@ -27,7 +27,7 @@ MARGIN = timedelta(seconds=30)
 CALIBRATED = ('gps', 'gps_interp', 'ntp')
 TIMED = CALIBRATED + ('estimate',)
 
-GMN_GRADES = ('confirmed', 'probable')     # tyhle shody s kamerami staci i bez dlouheho zaznamu
+GRADES = [grade for grade, _ in GmnMatch.GRADES]     # od nejjistejsiho
 
 LOCK_KEY = 0x626f6c69       # pg_advisory_xact_lock, spolecny pro vsechny ulohy
 CHANCE_SHIFTS = (3, 7, 11)  # [min]
@@ -94,16 +94,19 @@ def _timed_events(start, end):
 
 
 def _add_gmn_groups(groups, events):
-    """Prida meteory potvrzene drahou z GMN, ktere obycejne pravidlo nenaslo, protoze jsou kratke."""
+    """Prida meteory videne kamerami GMN, ktere obycejne pravidlo nenaslo. Staci dve stanice a jakykoli stupen."""
     matches = defaultdict(list)
-    for match, event_id in GmnRecording.objects.filter(
-            event__in=list(events), match__grade__in=GMN_GRADES).order_by(
-            'event__corrected_start_time', 'event').values_list('match', 'event'):
-        matches[match].append(event_id)
+    for match, grade, event_id in GmnRecording.objects.filter(event__in=list(events)).order_by(
+            'event__corrected_start_time', 'event').values_list('match', 'match__grade', 'event'):
+        matches[GRADES.index(grade), match].append(event_id)
+    # Na okraji obdobi muze cast nahravek chybet; takovou shodu zaradi prepocet, ktery vidi vsechny
+    crossing = set(GmnRecording.objects.filter(
+        match__in=[match for _, match in matches], event__time_source__in=TIMED,
+    ).exclude(event__in=list(events)).values_list('match', flat=True))
     used = {event_id for group in groups for event_id in group}
-    for _, group in sorted(matches.items(), key=lambda m: (-len(m[1]), m[0])):
-        # Zaznam patri nejvys do jednoho multibolidu
-        if len(group) >= MIN_STATIONS and used.isdisjoint(group):
+    for (_, match), group in sorted(matches.items(), key=lambda m: (m[0][0], -len(m[1]), m[0][1])):
+        # Zaznam patri nejvys do jednoho multibolidu, prednost ma jistejsi shoda
+        if len(group) >= 2 and match not in crossing and used.isdisjoint(group):
             groups.append(group)
             used.update(group)
 

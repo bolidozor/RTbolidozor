@@ -369,7 +369,7 @@ class GmnMatch(models.Model):
     GRADES = [
         ('confirmed', 'Confirmed: three stations and the measured speed agrees'),
         ('probable', 'Probable: three stations at the right time, speed not measurable'),
-        ('candidate', 'Candidate: not shown on the web'),
+        ('candidate', 'Candidate: two stations, or the speed or place does not fit'),
     ]
     trajectory = models.OneToOneField(GmnTrajectory, on_delete=models.CASCADE, primary_key=True, related_name='match')
     multibolid = models.ForeignKey(MultiStationEvent, on_delete=models.SET_NULL, null=True, blank=True, related_name='gmn_matches')

@@ -15,13 +15,13 @@ from email.utils import formatdate
 
 import numpy as np
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Case, Max, Value, When
 
 from .gmn_doppler import cut_out, measure_head
 from .gmn_geometry import Trajectory, doppler, parse_summary, reflection, without_duplicates
 from .models import (CachedStats, Event, GmnMatch, GmnRecording, GmnTrajectory, MultiStationEvent,
                      RecordingTime, Station)
-from .multibolids import CALIBRATED, GMN_GRADES, recompute
+from .multibolids import CALIBRATED, GRADES, recompute
 
 DAILY_URL = 'https://globalmeteornetwork.org/data/traj_summary_data/daily/'
 CACHE_DIR = os.environ.get('GMN_CACHE_DIR', '/tmp/gmn')
@@ -31,7 +31,7 @@ USER_AGENT = 'meteor-data-client'
 # Obsahuje to i chybu casu GMN, ktera byva nekolik desetin sekundy.
 START_WINDOW = -3.2, -0.3               # [s]
 MIN_STATIONS = 2
-SHOWN_STATIONS = 3
+SURE_STATIONS = 3
 EDGE_KM = 2.0                           # odraz tesne za koncem svetelne drahy je jeste jeji soucast
 
 HEAD_STRENGTH = 7.0                     # sum podel nahodne krivky byva nejvys 5,7
@@ -151,12 +151,12 @@ def is_outside(trajectory, reflections):
 
 def grade(stations, outside, ratios):
     """Stupen jistoty; ratios jsou zmerene rychlosti proti GMN od nejsilnejsi ozveny."""
-    if stations < SHOWN_STATIONS:
+    if stations < SURE_STATIONS:
         return 'candidate'
     if ratios:
         return 'confirmed' if abs(ratios[0] - 1) <= SPEED_TOLERANCE + 1e-9 else 'candidate'
     # Mimo svetelnou cast je nahodnych trojic na skutecne moc
-    return 'candidate' if outside and stations < SHOWN_STATIONS + 1 else 'probable'
+    return 'candidate' if outside and stations < SURE_STATIONS + 1 else 'probable'
 
 
 def raw_path(event):
@@ -180,18 +180,22 @@ def _measure(event, trajectory, receiver, r):
     return cut and measure_head(cut, trajectory, receiver, r)
 
 
+def best_first():
+    """Razeni shod tehoz multibolidu: od nejjistejsi, pak podle poctu stanic."""
+    return Case(*(When(grade=name, then=Value(i)) for i, name in enumerate(GRADES))), '-stations', 'pk'
+
+
 def is_head(head):
     return head is not None and head.strength > max(HEAD_STRENGTH, HEAD_OVER_NOISE * head.noise)
 
 
 def _find_multibolid(event_ids):
-    """Multibolid, ktery ma s drahou nejvic spolecnych nahravek, aspon dve."""
+    """Multibolid, ktery ma s drahou nejvic spolecnych nahravek; i jedina znamena, ze jde o tyz odraz."""
     shared = defaultdict(int)
     for pk in MultiStationEvent.objects.filter(events__in=event_ids).exclude(
             status='cancelled').values_list('pk', flat=True):
         shared[pk] += 1
-    best = max(shared, key=lambda pk: (shared[pk], str(pk)), default=None)
-    return best if best and shared[best] >= 2 else None
+    return max(shared, key=lambda pk: (shared[pk], str(pk)), default=None)
 
 
 def _to_datetime(seconds):
@@ -250,12 +254,12 @@ def save_match(trajectory, reflections, found, places):
     return result
 
 
-def _shown_matches(start, end):
-    """{draha: (otisk vstupu, zaznamy)} shod, ktere samy staci na multibolid."""
+def _stored_matches(start, end):
+    """{draha: (otisk vstupu, zaznamy)}"""
     recordings = defaultdict(set)
     inputs = {}
     for trajectory, text, event in GmnRecording.objects.filter(
-            match__grade__in=GMN_GRADES, match__trajectory__time__gte=start, match__trajectory__time__lt=end,
+            match__trajectory__time__gte=start, match__trajectory__time__lt=end,
     ).values_list('match', 'match__inputs', 'event'):
         recordings[trajectory].add(event)
         inputs[trajectory] = text
@@ -291,7 +295,7 @@ def match_night(night, trajectories, places=None):
     computed = [(t, reflections) for t, reflections in computed if len(reflections) >= MIN_STATIONS]
 
     counts = {'trajectories': len(trajectories), 'reflected': len(computed), 'confirmed': 0, 'probable': 0, 'candidate': 0}
-    kept, before = [], _shown_matches(start, end)
+    kept, before = [], _stored_matches(start, end)
     for t, reflections in computed:
         found = recordings.find(reflections)
         if len(found) >= MIN_STATIONS:
@@ -299,11 +303,11 @@ def match_night(night, trajectories, places=None):
             kept.append(t.identifier)
     # GMN drahy prepocitava, takze stare reseni muze zmizet nebo dostat jine jmeno
     GmnTrajectory.objects.filter(time__gte=start, time__lt=end).exclude(pk__in=kept).delete()
-    _update_multibolids(before, _shown_matches(start, end))
+    _update_multibolids(before, _stored_matches(start, end))
 
-    three = [(t, r) for t, r in computed if len(r) >= SHOWN_STATIONS]
-    counts['three_stations'] = sum(len(recordings.find(r)) >= SHOWN_STATIONS for _, r in three)
-    by_chance = sum(len(recordings.find(r, 60 * minutes)) >= SHOWN_STATIONS
+    three = [(t, r) for t, r in computed if len(r) >= SURE_STATIONS]
+    counts['three_stations'] = sum(len(recordings.find(r)) >= SURE_STATIONS for _, r in three)
+    by_chance = sum(len(recordings.find(r, 60 * minutes)) >= SURE_STATIONS
                     for _, r in three for minutes in CHANCE_SHIFTS)
     counts['three_by_chance'] = round(by_chance / len(CHANCE_SHIFTS), 2)
     return counts

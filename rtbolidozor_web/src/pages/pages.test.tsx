@@ -194,6 +194,13 @@ describe('state of a multi-station event', () => {
     expect(screen.getByRole('table', { hidden: true })).toHaveTextContent('10:15:00.123GPS')
   })
 
+  it('says why a match with cameras is uncertain', async () => {
+    const match = gmnMatch([calibrated, { ...event(2, '2026-12-27T10:15:09Z'), station: station('BBB-R1') }], { grade: 'candidate' })
+    mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), gmn: [match] }]) })
+    renderApp('/multibolid')
+    expect(await screen.findByText('uncertain')).toHaveAttribute('title', expect.stringContaining('Only two stations'))
+  })
+
   it('shows the path seen by cameras and filters by it', async () => {
     const match = gmnMatch([calibrated, { ...event(2, '2026-12-27T10:15:09Z'), station: station('BBB-R1') }], { optical_lead: 0.12 })
     const requests = mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), gmn: [match] }]) })
@@ -294,7 +301,7 @@ describe('page of a multi-station event', () => {
   it('explains a cancelled event and an unknown address', async () => {
     mockApi(answer({ status: 'cancelled' }))
     const { unmount } = renderApp('/multibolid/abc')
-    expect(await screen.findByText(/fewer than three stations/)).toBeInTheDocument()
+    expect(await screen.findByText(/no longer belong together/)).toBeInTheDocument()
     unmount()
     mockApi({ '/api/v1/multiStationEvent/': page([]) })
     renderApp('/multibolid/nothing')

@@ -195,9 +195,9 @@ def pictures(signal, begin, end, slope):
 # --- balicek ---------------------------------------------------------------------------
 
 def _match(multibolid):
-    return GmnMatch.objects.filter(multibolid=multibolid).exclude(grade='candidate').select_related(
+    return GmnMatch.objects.filter(multibolid=multibolid).select_related(
         'trajectory').prefetch_related(Prefetch('recordings', queryset=GmnRecording.objects.select_related(
-            'match__trajectory', 'event__station__observatory'))).order_by('-stations', 'pk').first()
+            'match__trajectory', 'event__station__observatory'))).order_by(*gmn.best_first()).first()
 
 
 def _timings(events):
@@ -507,8 +507,8 @@ def _make_recent(budget, now, processes):
     row.save()
     # Stejne poradi jako v _match: plati prvni
     matches = {}
-    for pk, inputs in GmnMatch.objects.filter(multibolid__status='precise').exclude(grade='candidate').order_by(
-            '-stations', 'pk').values_list('multibolid', 'inputs'):
+    for pk, inputs in GmnMatch.objects.filter(multibolid__status='precise').order_by(
+            *gmn.best_first()).values_list('multibolid', 'inputs'):
         matches.setdefault(str(pk), inputs)
 
     packages = _packages()

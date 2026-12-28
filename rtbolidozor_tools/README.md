@@ -82,14 +82,14 @@ Multibolid jsou aspoň tři stanice, jejichž záznamy s ověřeným časem zač
 trvá 0,5 s nebo déle.
 Dokud má některý záznam jen rychlý odhad času, stačí 2 s, ale aspoň jeden musí být delší než 3 s. Předem se
 srovná, že některé stanice začínají nahrávat později (`START_LAG`).
-Když meteor na třech stanicích potvrdí i dráha z GMN (stupeň `confirmed` nebo `probable`, viz níže), stačí
-to samo o sobě. Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené období přepočítá a adresy zůstávají.
+Multibolid vznikne i z každé shody s dráhou z GMN (viz níže), stačí dvě stanice a jakýkoli stupeň. Když některá
+nahrávka už v multibolidu je, shoda se připojí k němu. Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené období přepočítá a adresy zůstávají.
 
 | Stav | Význam |
 |------|-------------|
 | `preliminary` | některý záznam má jen rychlý odhad času, nebo multibolid vznikl před zavedením kalibrace |
 | `precise` | všechny záznamy prošly kalibrací |
-| `cancelled` | po opravě času nezbyly tři stanice, nebo se spojil s jiným (`replaced_by`) |
+| `cancelled` | po opravě času k sobě záznamy nepatří, nebo se spojil s jiným (`replaced_by`) |
 
 Noční kontrola ukládá odhad počtu náhodných shod do `CachedStats` pod klíč `multibolid_chance`.
 
@@ -104,7 +104,7 @@ začátkem a 20 km za koncem, ve výšce 60 až 140 km. V nahrávce pak změří
 |------|-------------|
 | `confirmed` | aspoň tři stanice a rychlost nejsilnější ozvěny do 5 % od GMN |
 | `probable` | aspoň tři stanice, rychlost změřit nejde; mimo dráhu viděnou kamerami aspoň čtyři |
-| `candidate` | ostatní, jen v administraci |
+| `candidate` | ostatní: jen dvě stanice, jiná rychlost, nebo tři stanice mimo dráhu viděnou kamerami |
 
 Páruje se jen se zkalibrovanými nahrávkami. Počítá se posledních 7 nocí, noc po 30 dnech ještě jednou
 a noci, ve kterých se změnily multibolidy. Jeden běh trvá nejvýš asi 40 minut, zbytek počká na další.

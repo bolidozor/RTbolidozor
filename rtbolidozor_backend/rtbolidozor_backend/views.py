@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 
+from .gmn import best_first
 from .metadata import patch, validate_metadata
 from .models import GmnMatch, GmnRecording, Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
 from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, StationWithMetadataSerializer, SnapshotSerializer, MultiStationEventSerializer, MultiStationEventWithDopplerSerializer, MultiStationEventDetailSerializer, EventSerializer, TimeStatisticsSerializer
@@ -124,9 +125,8 @@ class CustomPagination(PageNumberPagination):
     max_page_size = 100  # Maximální povolený počet položek na stránku
 
 
-def shown_matches():
-    """Shody s GMN pro web; kandidati jsou jen v administraci."""
-    return GmnMatch.objects.exclude(grade='candidate').select_related('trajectory').prefetch_related(
+def matches_with_recordings():
+    return GmnMatch.objects.select_related('trajectory').prefetch_related(
         Prefetch('recordings', queryset=GmnRecording.objects.select_related(
             'match__trajectory', 'event__station__observatory').order_by('event__station_id'))).order_by('-trajectory__time')
 
@@ -145,7 +145,7 @@ class MultiStationEventViewSet(APIView):
 
         events = MultiStationEvent.objects.prefetch_related(
             'events__station', 'events__met_file', 'events__raw_file', Prefetch(
-                'gmn_matches', queryset=shown_matches(), to_attr='shown_gmn_matches')).order_by('-timestamp')
+                'gmn_matches', queryset=matches_with_recordings().order_by(*best_first()))).order_by('-timestamp')
         from_param = request.query_params.get('from')
         to_param   = request.query_params.get('to')
         id_param   = request.query_params.get('id')
@@ -154,8 +154,7 @@ class MultiStationEventViewSet(APIView):
         if to_param:
             events = events.filter(timestamp__lte=to_param)
         if request.query_params.get('gmn'):
-            events = events.filter(Exists(GmnMatch.objects.filter(
-                multibolid=OuterRef('pk')).exclude(grade='candidate')))
+            events = events.filter(Exists(GmnMatch.objects.filter(multibolid=OuterRef('pk'))))
         if id_param:
             # Stara adresa vede na multibolid, se kterym se spojila; zruseny se vraci se svym stavem
             try:
@@ -321,7 +320,7 @@ class GmnMatchList(APIView):
 
     @staticmethod
     def matches(params):
-        matches = shown_matches()
+        matches = matches_with_recordings()
         for name, lookup in (('from', 'trajectory__time__gte'), ('to', 'trajectory__time__lte')):
             when = TimeStatisticsList.parse(params.get(name))
             if when:

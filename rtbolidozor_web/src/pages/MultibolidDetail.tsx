@@ -170,7 +170,7 @@ function Detail({ group }: { group: MultiStationEvent }) {
         </a>
       </div>
       {group.status === 'cancelled' && (
-        <Notice>After the time calibration, fewer than three stations heard this at the same moment.</Notice>
+        <Notice>After the time calibration, these recordings no longer belong together.</Notice>
       )}
 
       <Suspense fallback={<Notice>Loading…</Notice>}>
