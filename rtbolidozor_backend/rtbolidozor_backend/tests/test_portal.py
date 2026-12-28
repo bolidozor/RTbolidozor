@@ -5,7 +5,7 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import unescape
 from unittest.mock import patch
 
@@ -122,11 +122,22 @@ class JobsPageTest(Pages):
         self.assertEqual((task['timeout'], task['ack_failure'], task['group']), (2300, True, 'internal:sprava'))
         self.assertContains(self.client.get('/portal/tasks/live/'), 'budget=60, processes=2')
 
+    def test_match_only_some_nights(self):
+        for parameters in ({'since': '2026-02-01', 'nights': 3}, {'since': '2026-02-01'}, {}):
+            self.assertRedirects(self.start('match_gmn', **parameters), '/portal/tasks/')
+            kwargs = OrmQ.objects.get().task['kwargs']
+            self.assertEqual(kwargs, parameters)
+            with patch.object(tasks.gmn, 'match_recent') as match, patch.object(tasks, 'task_lock'):
+                tasks.match_gmn(**kwargs)
+            match.assert_called_once_with(since=date(2026, 2, 1) if parameters else None, count=parameters.get('nights'))
+            OrmQ.objects.all().delete()
+
     def test_wrong_parameters_start_nothing(self):
         for name, parameters in (('make_reports', {'budget': 60, 'processes': 500}), ('file_index', {}),
                                  ('calibrate_days', {'first': '2026-02-03', 'last': '2026-02-01'}),
                                  ('index_days', {'first': '2026-02-03', 'last': '2999-02-01'}),
-                                 ('match_gmn', {'since': '1999-01-01'})):
+                                 ('match_gmn', {'since': '1999-01-01'}), ('match_gmn', {'nights': 3}),
+                                 ('match_gmn', {'since': '2026-02-01', 'nights': 0})):
             self.assertEqual(self.start(name, **parameters).status_code, 400, name)
         for name in ('send_announcement', 'os.system'):
             self.assertEqual(self.start(name).status_code, 404)

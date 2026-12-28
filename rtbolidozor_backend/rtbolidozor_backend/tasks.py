@@ -292,16 +292,17 @@ def check_time_calibration(day=None, lock='calibrate_time'):
     return f"skipped: {lock} is running"
 
 
-def match_gmn(since=None):
+def match_gmn(since=None, nights=None):
     """Kazdych 6 hodin: sparuje posledni noci (a zmenene starsi) s drahami z GMN.
 
-    Rucne jde se since='2026-10-21' sparovat znovu vsechny noci od tohoto data.
+    Rucne jde se since='2026-10-21' sparovat znovu vsechny noci od tohoto data,
+    s nights=10 jen deset noci od nej.
     """
     with task_lock('match_gmn', timeout=3600) as acquired:
         if not acquired:
             return "skipped: already running"
         with task_timeout(3300, 'match_gmn'):
-            return gmn.match_recent(since=since and date.fromisoformat(since))
+            return gmn.match_recent(since=since and date.fromisoformat(since), count=nights)
 
 
 def make_reports(budget=None, processes=None):

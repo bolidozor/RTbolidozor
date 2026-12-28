@@ -118,7 +118,8 @@ Ruční spuštění:
 docker exec bolidozor-worker python3 manage.py shell -c "from rtbolidozor_backend.tasks import match_gmn; print(match_gmn())"
 ```
 
-Všechny noci od zvoleného data znovu: `match_gmn(since='2026-10-21')`.
+Všechny noci od zvoleného data znovu: `match_gmn(since='2026-10-21')`, jen deset nocí od něj:
+`match_gmn(since='2026-10-21', nights=10)`. Totéž jde spustit na `/portal/tasks/`.
 
 ### Reporty multibolidů
 

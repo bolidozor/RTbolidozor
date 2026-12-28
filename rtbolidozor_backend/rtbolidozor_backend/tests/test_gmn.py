@@ -249,6 +249,9 @@ class MatchTest(TestCase):
             result = gmn.match_recent(now=now)
             self.assertEqual(result['2026-08-12']['probable'], 1)
             self.assertEqual(list(gmn.match_recent(now=now, since=date(2026, 8, 11))), ['2026-08-12', '2026-08-11'])
+            for count, nights in ((1, ['2026-08-10']), (2, ['2026-08-11', '2026-08-10']),
+                                  (9, ['2026-08-12', '2026-08-11', '2026-08-10'])):
+                self.assertEqual(list(gmn.match_recent(now=now, since=date(2026, 8, 10), count=count)), nights)
             self.assertIn('2026-08-12', CachedStats.objects.get(key='gmn_nights').data)
             # Prazdny soubor shody nesmaze
             pages[gmn.DAILY_URL + name] = ''

@@ -332,10 +332,10 @@ def nights_to_match(now, done):
     return nights + sorted(older - set(nights), reverse=True)
 
 
-def match_recent(budget=2400, now=None, since=None):
+def match_recent(budget=2400, now=None, since=None, count=None):
     """Sparuje noci, ktere to potrebuji; co se nestihne, zbyde na pristi beh.
 
-    Se since (datum) sparuje vsechny noci od nej.
+    Se since (datum) sparuje vsechny noci od nej, s count jen tolik prvnich.
     """
     now = now or datetime.now(timezone.utc)
     began = time.monotonic()
@@ -346,6 +346,8 @@ def match_recent(budget=2400, now=None, since=None):
     nights = nights_to_match(now, row.data)
     if since:
         nights = [nights[0] - timedelta(days=i) for i in range((nights[0] - since).days + 1)]
+        if count:
+            nights = nights[-count:]
     for night in nights:
         if time.monotonic() - began > budget:
             print(f'GMN: cas vyprsel, na dalsi beh zbyva noc {night} a dalsi', flush=True)

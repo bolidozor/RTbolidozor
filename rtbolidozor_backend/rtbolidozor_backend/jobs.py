@@ -106,14 +106,22 @@ class DaysForm(NoParameters):
 
 
 class MatchForm(NoParameters):
-    since = forms.DateField(label='All nights since', required=False, widget=forms.DateInput(attrs={'type': 'date'}),
+    since = forms.DateField(label='First night', required=False, widget=forms.DateInput(attrs={'type': 'date'}),
                             help_text='Leave empty for the recent and changed nights only.')
+    nights = forms.IntegerField(label='Number of nights', required=False, min_value=1, max_value=5000,
+                                help_text='Leave empty for all nights until today. One run works for 40 minutes at most, '
+                                          'from the newest night to the oldest.')
 
     def clean_since(self):
         since = self.cleaned_data['since']
         if since and not date(2018, 1, 1) <= since <= datetime.now(timezone.utc).date():
             raise forms.ValidationError('Choose a past day, 2018 or later.')
         return since and f'{since}'
+
+    def clean(self):
+        if self.cleaned_data.get('nights') and 'since' in self.cleaned_data and not self.cleaned_data['since']:
+            self.add_error('since', 'Choose the first night too.')
+        return self.cleaned_data
 
 
 class ReportsForm(NoParameters):
