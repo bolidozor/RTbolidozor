@@ -72,7 +72,7 @@ try:
     out = subprocess.check_output(
         ['docker', 'top', 'bolidozor-worker'], stderr=subprocess.DEVNULL
     ).decode()
-    workers = [l for l in out.splitlines() if 'qcluster' in l]
+    workers = [l for l in out.splitlines() if 'manage.py worker' in l]
     if workers:
         print(f'  {GR}{B}bolidozor-worker{W}  {len(workers)} procesů běží')
     else:

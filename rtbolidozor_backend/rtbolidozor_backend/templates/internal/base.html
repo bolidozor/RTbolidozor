@@ -1,0 +1,45 @@
+{% extends "account/base.html" %}
+{% block head %}
+<style>
+header, main { max-width: 1400px; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0 0 8px; }
+nav a { padding: 8px 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
+nav a:hover { color: #f6f1fa; }
+nav a[aria-current] { color: #f6f1fa; background: var(--surface); }
+.wide { overflow-x: auto; }
+.wide table { font-size: .92rem; }
+.wide th, .wide td { padding: 8px 16px 8px 0; vertical-align: top; }
+.wide th, .nowrap { white-space: nowrap; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+time, .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.text { overflow-wrap: anywhere; min-width: 12rem; }
+.empty { color: var(--muted); margin: 0; }
+button.small { padding: 4px 12px; min-height: 32px; font-size: .9rem; }
+td form { margin: 0; }
+.warning { padding: 12px 16px; border: 1px solid var(--bad); border-radius: 8px; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 40px; }
+@media (min-width: 1000px) { .columns { grid-template-columns: minmax(0, 1fr) 360px; } }
+details { border-bottom: 1px solid var(--line); }
+summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
+details form { padding: 0 0 16px; }
+details p { margin: 0 0 12px; }
+.field { margin-bottom: 14px; }
+input[type=date], input[type=number] { width: 100%; padding: 10px; font: inherit; color: inherit; background: var(--surface); border: 1px solid #6d5c8e; border-radius: 8px; }
+.filter { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
+.filter .field { margin: 0; min-width: 150px; }
+.filter input, .filter select { height: 46px; }
+.pages { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 16px 0; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; background: var(--surface); border-radius: 8px; font-size: .88rem; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+</style>
+{% endblock %}
+{% block title %}Internal{% endblock %}
+{% block content %}
+<nav aria-label="Internal">
+  <a href="{% url 'internal' %}"{% if request.path == '/internal/' %} aria-current="page"{% endif %}>Tasks</a>
+  {% for key, item in tables.items %}<a href="{% url 'internal_table' key %}"{% if key == name %} aria-current="page"{% endif %}>{{ item.title }}</a>{% endfor %}
+</nav>
+{% block page %}{% endblock %}
+{% endblock %}

@@ -1,0 +1,2 @@
+{% if stopping %}<span class="muted">ending…</span>{% else %}<form method="post" action="{% url 'internal_stop' %}" data-confirm="{{ question }}">{% csrf_token %}
+<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="id" value="{{ id }}"><button class="plain small" id="stop-{{ id }}">{{ label }}</button></form>{% endif %}

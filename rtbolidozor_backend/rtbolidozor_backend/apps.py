@@ -9,6 +9,10 @@ class RtbolidozorBackendConfig(AppConfig):
 
     def ready(self):
         from django_q.models import Schedule
+        from django_q.signals import post_execute_in_worker, pre_execute
+        from . import worker_state
+        pre_execute.connect(worker_state.task_started, dispatch_uid='worker_state')
+        post_execute_in_worker.connect(worker_state.task_ended, dispatch_uid='worker_state')
         try:
             if not Schedule.objects.filter(func='rtbolidozor_backend.tasks.file_index').exists():
                 Schedule.objects.create(

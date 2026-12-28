@@ -68,7 +68,7 @@ services:
       - /data/bolidozor/.env
     networks:
       - internal_net
-    command: python3 manage.py qcluster
+    command: python3 manage.py worker
 
 
   # Built by .github/workflows/web.yml from rtbolidozor_web. WEB_TAG=sha-... runs an older build.

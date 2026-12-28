@@ -1,0 +1,324 @@
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from html import unescape
+from unittest.mock import patch
+
+import redis
+from django.test import SimpleTestCase, TestCase
+from django_q.models import OrmQ, Task
+from django_q.tasks import async_task
+
+from rtbolidozor_backend import jobs, tasks, worker_agent, worker_state
+from rtbolidozor_backend.models import BolidozorUser, Event, MultiStationEvent, Observatory, Station
+
+NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+
+
+class OwnRedis:
+    """Another database of the same Redis, so that a worker running next to the tests is left alone."""
+    def setUp(self):
+        super().setUp()
+        self.redis = redis.Redis(host='redis', db=9, decode_responses=True)
+        self.redis.flushdb()
+        self.addCleanup(self.redis.flushdb)
+        for patcher in (patch.object(worker_state, 'client', self.redis),
+                        patch.object(tasks, '_redis', redis.Redis(host='redis', db=9))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def publish(self, running=(), manual=()):
+        self.redis.set(worker_state.PUBLISHED, json.dumps({'running': list(running), 'manual': list(manual), 'locks': []}))
+
+
+class Pages(OwnRedis, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin = BolidozorUser.objects.create_superuser('sprava', password='x')
+        self.client.force_login(self.admin)
+
+
+class AccessTest(Pages):
+    def test_only_administrators(self):
+        pages = ['/internal/', '/internal/live/', '/internal/task/x/', '/internal/data/meteors/']
+        actions = ['/internal/start/file_index/', '/internal/stop/', '/internal/retry/']
+        BolidozorUser.objects.create_user('kdokoli')
+        BolidozorUser.objects.create_user('personal', is_staff=True)
+        for name in (None, 'kdokoli', 'personal'):
+            self.client.logout()
+            if name:
+                self.client.force_login(BolidozorUser.objects.get(username=name))
+            for page in pages:
+                self.assertEqual(self.client.get(page).status_code, 403, (name, page))
+            for page in actions:
+                self.assertEqual(self.client.post(page, {'file_index-duration': 2}).status_code, 403, (name, page))
+        self.assertFalse(OrmQ.objects.exists())
+
+    def test_actions_need_post(self):
+        for page in ('start/file_index', 'stop', 'retry'):
+            self.assertEqual(self.client.get(f'/internal/{page}/').status_code, 405)
+
+
+class JobsPageTest(Pages):
+    def start(self, name, **parameters):
+        return self.client.post(f'/internal/start/{name}/', {f'{name}-{key}': value for key, value in parameters.items()})
+
+    def test_every_offered_task_exists_and_ends_before_the_queue_repeats_it(self):
+        for name, job in jobs.JOBS.items():
+            if job.startable:
+                self.assertTrue(callable(getattr(jobs if name.endswith('_days') else tasks, name)), name)
+                self.assertLess(job.timeout, 3600)
+
+    def test_start_with_parameters(self):
+        self.assertRedirects(self.start('make_reports', budget=60, processes=2), '/internal/')
+        task = OrmQ.objects.get().task
+        self.assertEqual(task['func'], 'rtbolidozor_backend.tasks.make_reports')
+        self.assertEqual(task['kwargs'], {'budget': 60, 'processes': 2})
+        self.assertEqual((task['timeout'], task['ack_failure'], task['group']), (2300, True, 'internal:sprava'))
+        self.assertContains(self.client.get('/internal/live/'), 'budget=60, processes=2')
+
+    def test_wrong_parameters_start_nothing(self):
+        for name, parameters in (('make_reports', {'budget': 60, 'processes': 500}), ('file_index', {}),
+                                 ('calibrate_days', {'first': '2026-02-03', 'last': '2026-02-01'}),
+                                 ('index_days', {'first': '2026-02-03', 'last': '2999-02-01'}),
+                                 ('match_gmn', {'since': '1999-01-01'})):
+            self.assertEqual(self.start(name, **parameters).status_code, 400, name)
+        for name in ('send_announcement', 'os.system'):
+            self.assertEqual(self.start(name).status_code, 404)
+        self.assertFalse(OrmQ.objects.exists())
+
+    def test_the_same_task_is_not_started_twice(self):
+        self.start('match_gmn')
+        self.assertContains(self.start('match_gmn'), 'already running or waiting', status_code=400)
+        self.publish([{'id': 'x', 'func': 'rtbolidozor_backend.tasks.calibrate_time', 'group': '7', 'parameters': '',
+                       'started': NOW.isoformat(), 'processes': 1, 'memory': 1, 'cores': 1, 'stopping': False}])
+        self.assertEqual(self.start('calibrate_time').status_code, 400)
+        self.assertEqual(OrmQ.objects.count(), 1)
+
+    def test_waiting_task_is_removed_even_if_a_worker_just_took_it(self):
+        self.start('match_gmn')
+        task_id = OrmQ.objects.get().task_id()
+        self.client.post('/internal/stop/', {'kind': 'task', 'id': task_id})
+        self.assertFalse(OrmQ.objects.exists())
+        self.assertIn('sprava', self.redis.hget(worker_state.STOPS, f'task:{task_id}'))
+
+    def test_only_listed_processes_can_be_stopped(self):
+        self.publish(manual=[{'key': 'host:5:1', 'command': 'python x', 'started': NOW.isoformat(), 'processes': 1,
+                              'memory': 1, 'cores': 0, 'stopping': False}])
+        for key in ('host:1:1', 'host:5:1'):
+            self.client.post('/internal/stop/', {'kind': 'process', 'id': key})
+        self.assertEqual(list(self.redis.hgetall(worker_state.STOPS)), ['process:host:5:1'])
+
+    def test_failed_task_can_be_tried_now(self):
+        self.publish()
+        task_id = async_task('rtbolidozor_backend.tasks.match_gmn')
+        later = datetime.now(timezone.utc) + timedelta(minutes=50)
+        OrmQ.objects.update(lock=later)
+        Task.objects.create(id=task_id, name='x', func='x', started=NOW, stopped=NOW, success=False)
+        self.assertContains(self.client.get('/internal/live/'), 'failed, will be tried again')
+        self.client.post('/internal/retry/', {'id': task_id})
+        self.assertLess(OrmQ.objects.get().lock, later)
+
+    def test_says_when_the_worker_is_silent(self):
+        self.assertContains(self.client.get('/internal/'), 'The worker does not report')
+
+    def test_result_is_escaped(self):
+        Task.objects.create(id='a', name='x', func='x', started=NOW, stopped=NOW, success=False, result='<script>')
+        for page in ('/internal/', '/internal/task/a/'):
+            self.assertContains(self.client.get(page), '&lt;script&gt;')
+
+
+class DaysTest(TestCase):
+    def run_day(self, work, day='2026-02-01', last='2026-02-02'):
+        with patch.object(jobs, '_regroup', work):
+            try:
+                return jobs.regroup_days(day, last, 'sprava')
+            finally:
+                self.next = [row.kwargs()['day'] for row in OrmQ.objects.all()]
+
+    def test_goes_on_until_the_last_day(self):
+        days = []
+        self.run_day(lambda start, end: days.append((start, end)))
+        self.assertEqual(days, [(datetime(2026, 2, 1, tzinfo=timezone.utc), datetime(2026, 2, 2, tzinfo=timezone.utc))])
+        self.assertEqual(self.next, ['2026-02-02'])
+        OrmQ.objects.all().delete()
+        self.run_day(lambda start, end: None, day='2026-02-02')
+        self.assertEqual(self.next, [])
+
+    def test_busy_day_is_repeated(self):
+        self.run_day(lambda start, end: 'skipped: calibrate_time is running')
+        self.assertEqual(self.next, ['2026-02-01'])
+
+    def test_failed_day_does_not_end_the_rest_but_a_stopped_one_does(self):
+        def fail(start, end):
+            raise ValueError
+        with self.assertRaises(ValueError):
+            self.run_day(fail)
+        self.assertEqual(self.next, ['2026-02-02'])
+        OrmQ.objects.all().delete()
+
+        def stopped(start, end):
+            raise worker_state.TaskStopped
+        with self.assertRaises(worker_state.TaskStopped):
+            self.run_day(stopped)
+        self.assertEqual(self.next, [])
+
+
+class StopInTaskTest(OwnRedis, SimpleTestCase):
+    def test_stops_a_task_that_swallows_exceptions_and_releases_its_lock(self):
+        def work():
+            with tasks.task_lock('zkouska') as acquired:
+                self.assertTrue(acquired)
+                self.assertEqual(self.redis.get('task_lock_zkouska'), worker_state.process_key())
+                for _ in range(3):
+                    try:
+                        os.kill(os.getpid(), signal.SIGUSR1)
+                        time.sleep(.01)
+                    except Exception:
+                        pass
+        self.addCleanup(signal.signal, signal.SIGUSR1, signal.getsignal(signal.SIGUSR1))
+        task = {'id': 'abc', 'name': 'x', 'func': 'x.work', 'args': (), 'kwargs': {'a': 1}}
+        worker_state.request_stop('task', 'abc', 'sprava')
+        worker_state.task_started(None, work, task)
+        self.assertEqual(json.loads(self.redis.hget(worker_state.RUNNING, worker_state.process_key()))['parameters'], 'a=1')
+        os.kill(os.getpid(), signal.SIGUSR1)        # outside the function it must do nothing
+        time.sleep(.01)
+        with self.assertRaisesRegex(worker_state.TaskStopped, 'by sprava'):
+            work()
+        self.assertFalse(self.redis.exists('task_lock_zkouska'))
+        worker_state.task_ended(None, task)
+        self.assertFalse(self.redis.exists(worker_state.RUNNING, worker_state.STOPS))
+
+    def test_lock_of_somebody_else_stays(self):
+        with tasks.task_lock('zkouska'):
+            self.redis.set('task_lock_zkouska', 'other')
+        self.assertEqual(self.redis.get('task_lock_zkouska'), 'other')
+
+
+class AgentTest(OwnRedis, TestCase):
+    def child(self):
+        # Ends only when it is killed, and so must its own child
+        code = ("import signal, subprocess, sys, time\n"
+                "signal.signal(signal.SIGUSR1, signal.SIG_IGN); signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+                "print(subprocess.Popen(['sleep', '60']).pid, flush=True); time.sleep(60)")
+        process = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process, int(process.stdout.readline())
+
+    def assertEnded(self, process, grandchild):
+        self.assertEqual(process.wait(5), -signal.SIGKILL)
+        for _ in range(100):
+            try:
+                if worker_state.stat_fields(grandchild)[0] == 'Z':
+                    return
+            except FileNotFoundError:
+                return
+            time.sleep(.02)
+        self.fail('The child of the process still runs')
+
+    def test_task_that_does_not_end_is_killed(self):
+        process, grandchild = self.child()
+        task_id = async_task('rtbolidozor_backend.tasks.match_gmn')
+        self.redis.hset(worker_state.RUNNING, worker_state.process_key(process.pid), 'null')
+        agent = worker_agent.Agent(process.pid)         # forgets what the previous worker was doing
+        self.assertFalse(self.redis.exists(worker_state.RUNNING))
+        self.redis.hset(worker_state.RUNNING, mapping={worker_state.process_key(process.pid): json.dumps({
+            'id': task_id, 'name': 'x', 'func': 'f', 'group': None, 'parameters': '', 'started': NOW.isoformat()}),
+            'host:1:1': '{}'})
+        self.redis.set('task_lock_match_gmn', worker_state.process_key(process.pid))
+        agent.tick()
+        [running] = worker_state.published()['running']
+        self.assertEqual((running['id'], running['processes'], running['stopping']), (task_id, 2, False))
+
+        worker_state.request_stop('task', task_id, 'sprava')
+        with patch.object(worker_agent.connections, 'close_all'):       # the test needs its transaction
+            agent.tick()
+            self.assertIsNone(process.poll())
+            with patch.object(worker_agent, 'GRACE', 0):
+                agent.tick()
+        self.assertEnded(process, grandchild)
+        agent.tick()
+        self.assertEqual(worker_state.published()['running'], [])
+        self.assertFalse(self.redis.exists('task_lock_match_gmn', worker_state.STOPS))
+        self.assertFalse(OrmQ.objects.exists())
+        self.assertIn('by sprava', Task.objects.get(pk=task_id, success=False).result)
+
+    def test_process_started_by_hand(self):
+        process, grandchild = self.child()
+        agent = worker_agent.Agent(-1)
+        agent.tick()
+        key = worker_state.process_key(process.pid)
+        self.assertIn(key, [row['key'] for row in worker_state.published()['manual']])
+        worker_state.request_stop('process', key, 'sprava')
+        agent.tick()
+        self.assertIsNone(process.poll())
+        with patch.object(worker_agent, 'GRACE', 0):
+            agent.tick()
+        self.assertEnded(process, grandchild)
+        agent.tick()
+        self.assertFalse(self.redis.exists(worker_state.STOPS))
+
+    def test_locks_of_the_previous_container(self):
+        self.redis.set(worker_state.HOST, 'old')
+        self.redis.mset({'task_lock_a': 'old:5:1', 'task_lock_b': 'web:5:1', 'task_lock_c': '1'})
+        worker_agent.Agent(-1).tick()
+        self.assertEqual(sorted(self.redis.keys('task_lock_*')), ['task_lock_b', 'task_lock_c'])
+
+
+class TablesTest(Pages):
+    def setUp(self):
+        super().setUp()
+        observatory = Observatory.objects.create(identifier='OBS', name='', location='', latitude=49, longitude=14)
+        for name in ('AAA-R1', 'BBB-R1'):
+            Station.objects.create(identifier=name, name=name, location='', observatory=observatory, last_active=NOW)
+        # Many events have the same time, also across the borders of pages
+        Event.objects.bulk_create([Event(station_id=('AAA-R1', 'BBB-R1')[i % 2], obs_start_time=NOW - timedelta(hours=i // 30))
+                                   for i in range(120)])
+
+    def rows(self, address):
+        page = self.client.get(address)
+        self.assertEqual(page.status_code, 200)
+        text = page.content.decode()
+        links = {label: '/internal/data/meteors/' + unescape(link)
+                 for link, label in re.findall(r'<a href="(\?[^"]*)"[^>]*>(\w+)</a>', text)}
+        return [int(pk) for pk in re.findall(r'/event/(\d+)/change/', text)], links
+
+    def test_pages_show_every_row_once_in_both_directions(self):
+        expected = list(Event.objects.order_by('-obs_start_time', '-pk').values_list('pk', flat=True))
+        first, links = self.rows('/internal/data/meteors/')
+        self.assertNotIn('Newer', links)
+        second, links = self.rows(links['Older'])
+        third, last_links = self.rows(links['Older'])
+        self.assertEqual(first + second + third, expected)
+        self.assertNotIn('Older', last_links)
+        self.assertEqual(self.rows(last_links['Newer'])[0], second)
+        self.assertEqual(self.rows(links['Newer'])[0], first)
+        self.assertEqual(self.rows(links['Oldest'])[0], expected[-50:])
+
+    def test_filters_stay_on_the_next_page(self):
+        _, links = self.rows('/internal/data/meteors/?station=AAA-R1&from=2026-12-20&to=2026-12-20')
+        found, _ = self.rows(links['Older'])
+        self.assertEqual(set(Event.objects.filter(pk__in=found).values_list('station', flat=True)), {'AAA-R1'})
+        self.assertEqual(len(found), 10)
+        self.assertEqual(self.rows('/internal/data/meteors/?to=2026-12-19')[0], [])
+
+    def test_nonsense_in_the_address(self):
+        for query in ('before=x', 'before=[1]', 'after=["x","y"]', 'before=["2026-12-20","x"]'):
+            self.assertEqual(len(self.rows(f'/internal/data/meteors/?{query}')[0]), 50, query)
+        self.assertEqual(self.rows('/internal/data/meteors/?station=XXX')[0], [])
+        self.assertEqual(self.client.get('/internal/data/users/').status_code, 404)
+
+    def test_every_table_opens(self):
+        multibolid = MultiStationEvent.objects.create(timestamp=NOW)
+        multibolid.events.set(Event.objects.all()[:3])
+        for name in ('multibolids', 'meteors', 'gmn', 'snapshots', 'files', 'stations', 'tasks'):
+            self.assertEqual(self.client.get(f'/internal/data/{name}/').status_code, 200, name)
+        self.assertContains(self.client.get('/internal/data/multibolids/?station=AAA-R1'), f'/multibolid/{multibolid.pk}')
+        self.assertContains(self.client.get('/internal/data/files/?starts=20261220'), 'No rows')

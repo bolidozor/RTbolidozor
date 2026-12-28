@@ -1,0 +1,19 @@
+{% extends "internal/base.html" %}
+{% block page %}
+<h1>{{ table.title }}</h1>
+<p class="help">{% if count %}{{ count|capfirst }}. {% endif %}{{ table.note }}</p>
+{% if form.fields %}<form class="filter">
+{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
+<button>Show</button></form>{% endif %}
+{% if too_slow %}<p class="warning">The database did not find the rows within 10 seconds. Choose a shorter period or another station.</p>
+{% elif rows %}
+<div class="wide"><table>
+<thead><tr>{% for column in table.columns %}<th{% if column.number %} class="number"{% endif %}>{{ column.label }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in rows %}<tr>{% for cell in row %}<td class="{% if cell.number %}number{% else %}time{% endif %}">{% if cell.link %}<a href="{{ cell.link }}">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% elif not form.errors %}<p class="empty">No rows.</p>{% endif %}
+{% if links %}<div class="pages">
+{% if links.first %}<a href="{{ links.first }}">Newest</a><a href="{{ links.newer }}" rel="prev">Newer</a>{% endif %}
+{% if links.older %}<a href="{{ links.older }}" rel="next">Older</a><a href="{{ links.last }}">Oldest</a>{% endif %}
+</div>{% endif %}
+{% endblock %}

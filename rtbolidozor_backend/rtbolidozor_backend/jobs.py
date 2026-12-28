@@ -1,0 +1,168 @@
+"""Tasks that administrators may start in /internal/, and the recomputing of longer periods, one day per task."""
+from datetime import date, datetime, time, timedelta, timezone
+from typing import NamedTuple
+
+from django import forms
+from django_q.models import OrmQ
+from django_q.tasks import async_task
+
+from . import multibolids, tasks, worker_state
+
+GROUP = 'internal:'         # and the name of who started the task
+
+
+# --- longer periods ----------------------------------------------------------------------
+# django-q starts everything that runs longer than an hour a second time (Q_CLUSTER['retry']), so each day is a task of
+# its own. When it is done, it puts the next day in the queue; stopping it therefore stops the rest as well.
+
+def _one_day(func, work, day, last, by):
+    start = datetime.combine(date.fromisoformat(day), time(), timezone.utc)
+    following = start + timedelta(days=1)
+
+    def go_on(when):
+        if when.date() <= date.fromisoformat(last):
+            enqueue(func.__name__, by, day=f'{when.date()}', last=last)
+
+    try:
+        result = work(start, following)
+    except Exception:
+        go_on(following)            # one bad day must not end the whole period
+        raise
+    skipped = isinstance(result, str) and result.startswith('skipped')
+    go_on(start if skipped else following)
+    return result
+
+
+def _index(start, end):
+    # Not the lock of file_index, or new files would not be indexed for hours
+    with tasks.task_lock('index_days', timeout=3600) as acquired:
+        if not acquired:
+            raise RuntimeError('Another indexing of older days is running')
+        with tasks.task_timeout(3300, 'index_days'):
+            return tasks._file_index(date_from=start, date_to=start)
+
+
+def _regroup(start, end):
+    with tasks.task_timeout(1700, 'regroup_days'):
+        return {**multibolids.recompute(start, end), 'by_chance': multibolids.store_chance_matches(start)}
+
+
+def _fill_in(start, end):
+    with tasks.task_timeout(1700, 'fill_in_days'):
+        return tasks.backfill_params(date_from=start, date_to=end)
+
+
+def index_days(day, last, by):
+    return _one_day(index_days, _index, day, last, by)
+
+
+def calibrate_days(day, last, by):
+    return _one_day(calibrate_days, lambda start, end: tasks.check_time_calibration(start), day, last, by)
+
+
+def regroup_days(day, last, by):
+    return _one_day(regroup_days, _regroup, day, last, by)
+
+
+def fill_in_days(day, last, by):
+    return _one_day(fill_in_days, _fill_in, day, last, by)
+
+
+# --- the list ----------------------------------------------------------------------------
+
+class NoParameters(forms.Form):
+    def parameters(self, username):
+        return {name: value for name, value in self.cleaned_data.items() if value not in (None, '')}
+
+
+class HoursForm(NoParameters):
+    duration = forms.IntegerField(label='Hours back', min_value=1, max_value=72, initial=2)
+
+
+class DaysForm(NoParameters):
+    first = forms.DateField(label='First day', widget=forms.DateInput(attrs={'type': 'date'}))
+    last = forms.DateField(label='Last day', widget=forms.DateInput(attrs={'type': 'date'}))
+
+    def clean(self):
+        first, last = self.cleaned_data.get('first'), self.cleaned_data.get('last')
+        if first and last:
+            if first > last:
+                raise forms.ValidationError('The first day is after the last one.')
+            if last > datetime.now(timezone.utc).date():
+                raise forms.ValidationError('The last day is in the future.')
+            if first.year < 2010:
+                raise forms.ValidationError('There are no data before 2010.')
+        return self.cleaned_data
+
+    def parameters(self, username):
+        return {'day': f"{self.cleaned_data['first']}", 'last': f"{self.cleaned_data['last']}", 'by': username}
+
+
+class MatchForm(NoParameters):
+    since = forms.DateField(label='All nights since', required=False, widget=forms.DateInput(attrs={'type': 'date'}),
+                            help_text='Leave empty for the recent and changed nights only.')
+
+    def clean_since(self):
+        since = self.cleaned_data['since']
+        if since and not date(2018, 1, 1) <= since <= datetime.now(timezone.utc).date():
+            raise forms.ValidationError('Choose a past day, 2018 or later.')
+        return since and f'{since}'
+
+
+class ReportsForm(NoParameters):
+    budget = forms.IntegerField(label='Seconds to work', min_value=60, max_value=1500, initial=1500,
+                                help_text='No other report is started after this time.')
+    processes = forms.IntegerField(label='Reports at once', min_value=1, max_value=16, initial=8,
+                                   help_text='Each needs about 1 GB of memory.')
+
+
+class Job(NamedTuple):
+    func: str
+    title: str
+    description: str
+    timeout: int                    # seconds; longer than the limit inside the task, so that the task ends by itself
+    form: type = NoParameters
+    startable: bool = True
+
+    @property
+    def path(self):
+        return f"rtbolidozor_backend.{'jobs' if self.func.endswith('_days') else 'tasks'}.{self.func}"
+
+
+JOBS = {job.func: job for job in (
+    Job('file_index', 'Index new files', 'Finds recordings and snapshots that came to the storage.', 1000, HoursForm),
+    Job('updateStationStatus', 'Update station statuses', 'Also sends alerts to station managers.', 400),
+    Job('calibrate_time', 'Calibrate time', 'The previous hour and recordings that came late.', 2400),
+    Job('run_meteor_clusterer', 'Find preliminary multibolids', 'From events that are not calibrated yet.', 400),
+    Job('match_gmn', 'Match with GMN', 'Pairs recordings with meteor paths from the cameras.', 3500, MatchForm),
+    Job('make_reports', 'Make reports', 'Missing and changed reports of multibolids, newest first.', 2300, ReportsForm),
+    Job('generate_statistics', 'Update statistics', 'Numbers for the Statistics page.', 1900),
+    Job('index_days', 'Index older days', 'Goes through the storage day by day.', 3500, DaysForm),
+    Job('calibrate_days', 'Recompute times and multibolids', 'Calibrates each day from scratch and groups its events again.',
+        3550, DaysForm),
+    Job('regroup_days', 'Regroup multibolids', 'Groups events of each day again, with the times they have.', 1800, DaysForm),
+    Job('fill_in_days', 'Fill in missing durations', 'Duration, frequency and magnitude from the meta.csv files.', 1800,
+        DaysForm),
+    Job('check_time_calibration', 'Nightly check of times', '', 0, startable=False),
+    Job('weekly_reindex_and_backfill', 'Weekly indexing', '', 0, startable=False),
+    Job('send_announcement', 'Message to station managers', '', 0, startable=False),
+)}
+
+
+def title(path):
+    name = path.rpartition('.')[2]
+    return JOBS[name].title if name in JOBS else name
+
+
+def enqueue(name, username, **parameters):
+    job = JOBS[name]
+    # Without ack_failure django-q would repeat a failed task every hour until it succeeds
+    return async_task(job.path, **parameters, q_options={
+        'timeout': job.timeout, 'ack_failure': True, 'group': f'{GROUP}{username}'[:100]})
+
+
+def is_active(name):
+    """Whether the task runs or waits; the second one would only be skipped, or work on the same days twice."""
+    path = JOBS[name].path
+    state = worker_state.published() or {'running': []}
+    return any(task['func'] == path for task in state['running']) or any(row.func() == path for row in OrmQ.objects.all())

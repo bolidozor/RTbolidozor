@@ -1,0 +1,54 @@
+{% extends "internal/base.html" %}
+{% block page %}
+<h1>Tasks</h1>
+<p class="help" id="status" role="status">Updated {{ now|date:"H:i:s" }} UTC</p>
+<div class="columns">
+<div id="live">{% include "internal/live.html" %}</div>
+<section>
+<h2>Start a task</h2>
+{% for item in jobs %}
+<details{% if item.open %} open{% endif %}><summary>{{ item.job.title }}</summary>
+<form method="post" action="{% url 'internal_start' item.job.func %}">{% csrf_token %}
+<p class="help">{{ item.job.description }}</p>
+{{ item.form.non_field_errors }}
+{% for field in item.form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
+{% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}{{ field.errors }}</div>{% endfor %}
+<button>Start</button></form></details>
+{% endfor %}
+</section>
+</div>
+<script>
+const live = document.getElementById('live'), statusLine = document.getElementById('status')
+let last = '{{ now|date:"H:i:s" }}'
+document.addEventListener('submit', event => {
+  const question = event.target.dataset.confirm
+  if (question && !confirm(question)) event.preventDefault()
+})
+async function refresh() {
+  // A replaced button would lose the click that is just happening
+  if (!document.hidden && !live.matches(':active')) {
+    try {
+      const response = await fetch('{% url "internal_live" %}', {signal: AbortSignal.timeout(20000)})
+      if (response.status === 403) { location.reload(); return }
+      if (!response.ok) throw new Error(response.status)
+      const html = await response.text()
+      if (!live.matches(':active')) {
+        const focused = live.contains(document.activeElement) && document.activeElement.id
+        const scrolled = [...live.querySelectorAll('.wide')].map(box => box.scrollLeft)
+        live.innerHTML = html
+        live.querySelectorAll('.wide').forEach((box, i) => { box.scrollLeft = scrolled[i] || 0 })
+        if (focused) document.getElementById(focused)?.focus()
+        last = new Date().toISOString().slice(11, 19)
+        statusLine.textContent = `Updated ${last} UTC`
+        statusLine.className = 'help'
+      }
+    } catch {
+      statusLine.textContent = `The server does not answer. This is the state at ${last} UTC.`
+      statusLine.className = 'bad'
+    }
+  }
+  setTimeout(refresh, 3000)
+}
+setTimeout(refresh, 3000)
+</script>
+{% endblock %}

@@ -36,6 +36,22 @@ only because the name or e-mail address is the same.
 
 The GitHub OAuth app needs the callback address `https://rtbolidozor.astro.cz/account/github/login/callback/`.
 
+## Internal pages
+
+`/internal/` is for administrators (superusers) only; signing in with the password of the admin is enough. It shows what
+the server is working on, refreshed every 3 seconds, and pages through the data: multibolids, meteors, GMN matches,
+snapshots, files, stations and finished tasks.
+
+- **Start:** only the tasks listed in `jobs.py`, with checked parameters. Recomputing a longer period runs one day per
+  task, and each day puts the next one in the queue, so stopping the running one stops the rest.
+- **Stop:** the task gets 20 seconds to clean up and release its lock, then its process and all processes it started are
+  killed. It is not repeated.
+- **Started outside the queue:** Python commands started by hand in the worker container. Work in other containers or
+  directly on the server is not shown.
+
+The worker runs `manage.py worker`, which is the queue (`qcluster`) with the reports for this page. When it does not
+report, the page says so.
+
 ## Server
 
 `docker compose up -d --build` starts everything. Secrets are not in this public repository: they are read from

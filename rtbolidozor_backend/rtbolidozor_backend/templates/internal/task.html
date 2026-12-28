@@ -1,0 +1,13 @@
+{% extends "internal/base.html" %}
+{% block page %}
+<h1>{{ title }}</h1>
+<dl>
+<dt>Result</dt><dd>{% if task.success %}<span class="good">done</span>{% else %}<span class="bad">failed</span>{% endif %}</dd>
+<dt>Parameters</dt><dd>{{ parameters|default:"none" }}</dd>
+<dt>Started by</dt><dd>{{ origin|default:"unknown" }}</dd>
+<dt>Queued</dt><dd>{{ task.started|date:"Y-m-d H:i:s" }} UTC</dd>
+<dt>Ended</dt><dd>{{ task.stopped|date:"Y-m-d H:i:s" }} UTC</dd>
+{% if task.attempt_count > 1 %}<dt>Attempts</dt><dd>{{ task.attempt_count }}</dd>{% endif %}
+</dl>
+<pre>{{ task.result }}</pre>
+{% endblock %}

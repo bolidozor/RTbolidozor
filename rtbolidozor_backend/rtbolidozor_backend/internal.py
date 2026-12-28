@@ -1,0 +1,193 @@
+"""/internal/: tasks of the server and tables of the data, for administrators only."""
+import functools
+from datetime import datetime, timedelta, timezone
+
+from django.conf import settings
+from django.contrib import messages
+from django.db import OperationalError, connection, transaction
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_datetime
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST
+from django_q.conf import Conf
+from django_q.models import OrmQ, Schedule, Task
+
+from . import jobs, worker_state
+from .internal_tables import TABLES
+
+
+def administrators_only(view):
+    """Anybody can make an account with GitHub, so being signed in is not enough."""
+    @never_cache
+    @functools.wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if request.user.is_active and request.user.is_superuser:
+            return view(request, *args, **kwargs)
+        return render(request, 'internal/sign_in.html', {
+            'github': bool(settings.GITHUB_CLIENT_ID), 'next': request.path if request.method == 'GET' else '/internal/',
+        }, status=403)
+    return wrapper
+
+
+def _origin(group):
+    group = str(group or '')
+    if group.startswith(jobs.GROUP):
+        return group.removeprefix(jobs.GROUP)
+    return 'schedule' if group.isdigit() else ''
+
+
+def _queue(state, now):
+    """Rows of the queue that are not running, with what they wait for."""
+    running = {task['id'] for task in state['running']} if state else set()
+    rows = [row for row in OrmQ.objects.order_by('lock', 'pk') if row.task_id() not in running]
+    failed = set(Task.objects.filter(pk__in=[row.task_id() for row in rows], success=False).values_list('pk', flat=True))
+    free_workers = state and len(running) < Conf.WORKERS
+    waiting = []
+    for row in rows:
+        # The queue hands a task over to the workers at once and only moves its lock into the future
+        taken = row.lock and row.lock > now
+        if row.task_id() in failed:
+            waits, again = 'failed, will be tried again', row.lock
+        elif taken and free_workers and now - (row.lock - timedelta(seconds=Conf.RETRY)) > timedelta(seconds=30):
+            waits, again = 'interrupted, will start again', row.lock
+        else:
+            waits, again = 'waits for a free worker', None
+        waiting.append({
+            'id': row.task_id(), 'title': jobs.title(row.func() or '?'), 'origin': _origin(row.group()),
+            'parameters': worker_state.describe(row.args(), row.kwargs()), 'queued': row.task.get('started'),
+            'waits': waits, 'again': again})
+    return waiting
+
+
+def _live_context():
+    now = datetime.now(timezone.utc)
+    state = worker_state.published()
+    running = []
+    for task in (state or {}).get('running', []):
+        running.append({**task, 'title': jobs.title(task['func']), 'origin': _origin(task['group']),
+                        'started': task['started'],
+                        'lasts': _duration(parse_datetime(task['started']), now)})
+    manual = [{**process, 'lasts': _duration(parse_datetime(process['started']), now)} for process in (state or {}).get('manual', [])]
+    schedules = []
+    for schedule in Schedule.objects.exclude(repeats=0).order_by('next_run'):
+        every = f'{schedule.minutes} min' if schedule.schedule_type == Schedule.MINUTES else schedule.get_schedule_type_display()
+        schedules.append({'title': jobs.title(schedule.func), 'every': every, 'next': schedule.next_run})
+    recent = [{'id': task.pk, 'title': jobs.title(task.func), 'stopped': task.stopped, 'success': task.success,
+               'origin': _origin(task.group), 'parameters': worker_state.describe(task.args, task.kwargs),
+               'result': _short(task.result), 'stopped_by_hand': str(task.result).startswith(worker_state.STOPPED)} for task in Task.objects.order_by('-stopped')[:15]]
+    return {'now': now, 'state': state, 'workers': Conf.WORKERS, 'waiting': _queue(state, now), 'schedules': schedules,
+            'running': sorted(running, key=lambda task: task['started']), 'manual': manual, 'recent': recent,
+            'locks': (state or {}).get('locks', [])}
+
+
+def _duration(since, now):
+    seconds = max(0, int((now - since).total_seconds()))
+    if seconds < 60:
+        return f'{seconds} s'
+    minutes = seconds // 60
+    return f'{minutes} min' if minutes < 60 else f'{minutes // 60} h {minutes % 60} min'
+
+
+def _short(result):
+    # django-q adds the traceback to the message of an error
+    lines = str(result if result is not None else '').partition(' : Traceback')[0].strip().splitlines()
+    return (lines[0] if len(lines[0]) <= 160 else lines[0][:160] + '…') if lines else ''
+
+
+def _jobs_page(request, name=None, form=None, status=200):
+    startable = [{'job': job, 'form': form if key == name else job.form(prefix=key), 'open': key == name}
+                 for key, job in jobs.JOBS.items() if job.startable]
+    return render(request, 'internal/jobs.html', {**_live_context(), 'jobs': startable, 'tables': TABLES}, status=status)
+
+
+@administrators_only
+def jobs_page(request):
+    return _jobs_page(request)
+
+
+@administrators_only
+def live(request):
+    return render(request, 'internal/live.html', _live_context())
+
+
+@administrators_only
+@require_POST
+def start(request, name):
+    job = jobs.JOBS.get(name)
+    if not job or not job.startable:
+        raise Http404
+    form = job.form(request.POST, prefix=name)
+    if form.is_valid() and jobs.is_active(name):
+        form.add_error(None, 'This task is already running or waiting. Stop it first, or wait until it ends.')
+    if not form.is_valid():
+        return _jobs_page(request, name, form, status=400)
+    jobs.enqueue(name, request.user.username, **form.parameters(request.user.username))
+    messages.success(request, f'{job.title}: in the queue.')
+    return redirect('internal')
+
+
+@administrators_only
+@require_POST
+def stop(request):
+    kind, identifier = request.POST.get('kind'), request.POST.get('id', '')
+    state = worker_state.published() or {'running': [], 'manual': []}
+    if kind == 'process' and any(process['key'] == identifier for process in state['manual']):
+        worker_state.request_stop('process', identifier, request.user.username)
+        messages.success(request, 'The process was asked to end. If it does not within 20 seconds, it will be killed.')
+        return redirect('internal')
+    if kind == 'task':
+        rows = [row for row in OrmQ.objects.all() if row.task_id() == identifier]
+        is_running = any(task['id'] == identifier for task in state['running'])
+        if rows or is_running:
+            # The request is needed for a waiting task too: a worker may already have it in hand
+            worker_state.request_stop('task', identifier, request.user.username)
+            for row in rows:
+                row.delete()        # or django-q would start it again in an hour
+            messages.success(request, 'The task was asked to end. If it does not within 20 seconds, it will be killed.'
+                             if is_running else 'The task was removed from the queue.')
+            return redirect('internal')
+    messages.warning(request, 'It has already ended.')
+    return redirect('internal')
+
+
+@administrators_only
+@require_POST
+def retry(request):
+    """Starts now a task that waits for its next attempt."""
+    waiting = {row['id'] for row in _queue(worker_state.published(), datetime.now(timezone.utc)) if row['again']}
+    now = datetime.now(timezone.utc)
+    for row in OrmQ.objects.all():
+        if row.task_id() == request.POST.get('id') and row.task_id() in waiting:
+            OrmQ.objects.filter(pk=row.pk, lock=row.lock).update(lock=now)
+            messages.success(request, 'The task will start now.')
+            break
+    else:
+        messages.warning(request, 'It is not waiting any more.')
+    return redirect('internal')
+
+
+@administrators_only
+def task(request, pk):
+    row = get_object_or_404(Task, pk=pk)
+    return render(request, 'internal/task.html', {
+        'task': row, 'title': jobs.title(row.func), 'origin': _origin(row.group), 'tables': TABLES,
+        'parameters': worker_state.describe(row.args, row.kwargs)})
+
+
+@administrators_only
+def table(request, name):
+    source = TABLES.get(name)
+    if not source:
+        raise Http404
+    context = {'table': source, 'name': name, 'tables': TABLES}
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL statement_timeout = '10s'")
+            context |= source.page(request.GET)
+    except OperationalError as e:
+        if getattr(e.__cause__, 'sqlstate', '') != '57014':      # query_canceled
+            raise
+        context |= {'form': source.form(request.GET), 'too_slow': True}
+    return render(request, 'internal/table.html', context, status=503 if context.get('too_slow') else 200)

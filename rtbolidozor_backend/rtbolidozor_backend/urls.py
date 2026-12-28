@@ -22,7 +22,7 @@ from django.views.generic import RedirectView
 from rest_framework import routers
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
-from . import accounts, views
+from . import accounts, internal, views
 
 
 # router = routers.DefaultRouter()
@@ -40,6 +40,14 @@ urlpatterns = [
     path('account/station/<str:identifier>/', accounts.station, name='account_station'),
     path('account/unsubscribe/<str:token>/', accounts.unsubscribe, name='account_unsubscribe'),
     path('account/', include('allauth.urls')),
+
+    path('internal/', internal.jobs_page, name='internal'),
+    path('internal/live/', internal.live, name='internal_live'),
+    path('internal/start/<str:name>/', internal.start, name='internal_start'),
+    path('internal/stop/', internal.stop, name='internal_stop'),
+    path('internal/retry/', internal.retry, name='internal_retry'),
+    path('internal/task/<str:pk>/', internal.task, name='internal_task'),
+    path('internal/data/<str:name>/', internal.table, name='internal_table'),
 
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),

@@ -1,0 +1,51 @@
+{% if not state %}<p class="warning">The worker does not report what it is doing. Running tasks and processes are not known, and nothing can be stopped.</p>{% endif %}
+
+<h2>Running</h2>
+{% if running %}<div class="wide"><table>
+<thead><tr><th></th><th>Task</th><th>Parameters</th><th>Started by</th><th class="number">Running for</th><th class="number">Processes</th><th class="number">Cores</th><th class="number">Memory</th></tr></thead>
+<tbody>{% for task in running %}<tr>
+<td>{% include "internal/stop.html" with kind="task" id=task.id stopping=task.stopping label="Stop" question="Stop this task?" %}</td>
+<td class="nowrap">{{ task.title }}</td><td class="text">{{ task.parameters }}</td><td>{{ task.origin }}</td>
+<td class="number nowrap">{{ task.lasts }}</td><td class="number">{{ task.processes }}</td>
+<td class="number">{{ task.cores|default_if_none:"" }}</td><td class="number nowrap">{{ task.memory|filesizeformat }}</td>
+</tr>{% endfor %}</tbody></table></div>
+{% elif state %}<p class="empty">Nothing is running.</p>{% endif %}
+
+{% if manual %}<h2>Started outside the queue</h2>
+<div class="wide"><table>
+<thead><tr><th></th><th>Command</th><th class="number">Running for</th><th class="number">Processes</th><th class="number">Cores</th><th class="number">Memory</th></tr></thead>
+<tbody>{% for process in manual %}<tr>
+<td>{% include "internal/stop.html" with kind="process" id=process.key stopping=process.stopping label="Stop" question="Stop this process?" %}</td>
+<td class="text">{{ process.command|truncatechars:200 }}</td><td class="number nowrap">{{ process.lasts }}</td>
+<td class="number">{{ process.processes }}</td><td class="number">{{ process.cores|default_if_none:"" }}</td><td class="number nowrap">{{ process.memory|filesizeformat }}</td>
+</tr>{% endfor %}</tbody></table></div>{% endif %}
+
+<h2>Waiting</h2>
+{% if waiting %}<div class="wide"><table>
+<thead><tr><th></th><th>Task</th><th>Parameters</th><th>Started by</th><th>Queued (UTC)</th><th>State</th><th></th></tr></thead>
+<tbody>{% for task in waiting %}<tr>
+<td>{% include "internal/stop.html" with kind="task" id=task.id stopping=False label="Remove" question="Remove this task from the queue?" %}</td>
+<td class="nowrap">{{ task.title }}</td><td class="text">{{ task.parameters }}</td><td>{{ task.origin }}</td><td class="time">{{ task.queued|date:"Y-m-d H:i" }}</td>
+<td>{{ task.waits }}{% if task.again %} at <span class="time">{{ task.again|date:"H:i" }}</span>{% endif %}</td>
+<td>{% if task.again %}<form method="post" action="{% url 'internal_retry' %}">{% csrf_token %}<input type="hidden" name="id" value="{{ task.id }}"><button class="plain small" id="retry-{{ task.id }}">Start now</button></form>{% endif %}</td>
+</tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="empty">Nothing is waiting.</p>{% endif %}
+
+<h2>Last finished</h2>
+<div class="wide"><table>
+<thead><tr><th>Ended (UTC)</th><th>Task</th><th>Parameters</th><th>Started by</th><th>Result</th></tr></thead>
+<tbody>{% for task in recent %}<tr>
+<td class="time"><a href="{% url 'internal_task' task.id %}">{{ task.stopped|date:"m-d H:i:s" }}</a></td><td class="nowrap">{{ task.title }}</td><td class="text">{{ task.parameters }}</td><td>{{ task.origin }}</td>
+<td class="text">{% if not task.success and not task.stopped_by_hand %}<strong class="bad">Failed.</strong> {% endif %}{{ task.result }}</td>
+</tr>{% endfor %}</tbody></table></div>
+<p><a href="{% url 'internal_table' 'tasks' %}">All finished tasks</a></p>
+
+<h2>Planned</h2>
+<div class="wide"><table>
+<thead><tr><th>Task</th><th>Every</th><th>Next (UTC)</th></tr></thead>
+<tbody>{% for schedule in schedules %}<tr><td>{{ schedule.title }}</td><td>{{ schedule.every }}</td><td class="time">{{ schedule.next|date:"Y-m-d H:i" }}</td></tr>{% endfor %}</tbody></table></div>
+
+{% if locks %}<h2>Locks</h2>
+<p class="help">A task with a lock is skipped when it is started again. Locks of processes that ended are released on their own.</p>
+<div class="wide"><table><thead><tr><th>Lock</th><th>Expires in</th></tr></thead>
+<tbody>{% for lock in locks %}<tr><td>{{ lock.name }}</td><td>{{ lock.expires }} s</td></tr>{% endfor %}</tbody></table></div>{% endif %}

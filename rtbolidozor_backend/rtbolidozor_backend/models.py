@@ -174,6 +174,9 @@ class Snapshot(models.Model):
     metadata = MetadataField()
 #TODO: Pridat metadata (peakf, magnitude, noise)
 
+    class Meta:
+        indexes = [models.Index(fields=['timestamp', 'id'], name='snapshot_time')]
+
 class Event(models.Model):
     id = models.BigAutoField(primary_key=True, auto_created=True, unique=True)  
     met_file = models.OneToOneField(File, on_delete=models.CASCADE, related_name='event_met', null=True, blank=True, unique=True)
@@ -190,6 +193,9 @@ class Event(models.Model):
     time_error = models.FloatField(null=True, blank=True, help_text="Estimated error of the corrected time in seconds")
     metadata = MetadataField()
 #TODO: pridat noise 
+
+    class Meta:
+        indexes = [models.Index(fields=['obs_start_time', 'id'], name='event_time')]
 
     def __str__(self):
         return f"Event from {self.station}"

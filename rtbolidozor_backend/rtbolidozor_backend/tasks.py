@@ -23,6 +23,7 @@ from .models import Snapshot, File, Event, Station, MultiStationEvent
 from .snapshot_times import snapshot_time
 from .station_status import mark_active, update_all_stations
 from .time_calibration import calibrate_hour, check_day, estimate_new_events
+from .worker_state import process_key
 from astropy.io import fits
 
 _redis = redis_lib.Redis(host='redis', port=6379, db=0)
@@ -32,11 +33,13 @@ _redis = redis_lib.Redis(host='redis', port=6379, db=0)
 def task_lock(lock_name, timeout=3600):
     """Získá Redis SET NX zámek sdílený napříč workery. Pokud je task již spuštěn, vrátí False."""
     key = f'task_lock_{lock_name}'
-    acquired = _redis.set(key, '1', nx=True, ex=timeout)
+    owner = process_key()       # podle nej `manage.py worker` pozna zamek po procesu, ktery uz nebezi
+    acquired = _redis.set(key, owner, nx=True, ex=timeout)
     try:
         yield bool(acquired)
     finally:
-        if acquired:
+        # Po vyprseni uz muze patrit jinemu procesu
+        if acquired and _redis.get(key) == owner.encode():
             _redis.delete(key)
 
 
@@ -301,7 +304,7 @@ def match_gmn(since=None):
             return gmn.match_recent(since=since and date.fromisoformat(since))
 
 
-def make_reports():
+def make_reports(budget=None, processes=None):
     """Kazdou pulhodinu: balicky pro reporty multibolidu, s nizkou prioritou.
 
     Maji vlastni proces a ten jeste nekolik dalsich: v kontejneru si proces prioritu snizi, ale zpatky uz ji zvysit nesmi,
@@ -311,7 +314,8 @@ def make_reports():
         if not acquired:
             return "skipped: already running"
         manage = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'manage.py')
-        done = subprocess.run([sys.executable, manage, 'make_reports'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        options = [f'--{name}={value}' for name, value in (('budget', budget), ('processes', processes)) if value]
+        done = subprocess.run([sys.executable, manage, 'make_reports', *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, timeout=2100)
         print(done.stdout, flush=True)
         if done.returncode:
