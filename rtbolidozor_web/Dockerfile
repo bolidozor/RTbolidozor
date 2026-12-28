@@ -5,8 +5,8 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# The JS9 viewer: only the files it needs in the browser, at the commit that
-# the Vue frontend has as a submodule.
+# The JS9 viewer: only the files it needs in the browser, at a fixed
+# commit.
 FROM scratch AS js9
 ADD https://github.com/ericmandel/js9.git#7dca3b96e2c71e20b2269eb375bb9e2ed62ce659 /
 

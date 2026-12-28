@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Runs the image behind the site's own nginx, switched to React the way
-# docker-compose.react.yml does it, and checks the answers.
+# Runs the image behind the site's own nginx and checks the answers.
 set -euo pipefail
 
 image=$1
@@ -18,8 +17,7 @@ docker network create "$network" >/dev/null
 # nginx starts only when it can resolve the names of all the services.
 docker run -d --name "$network-web" --network "$network" --network-alias web \
   --network-alias django --network-alias websocket "$image" >/dev/null
-docker run -d --name "$network-nginx" --network "$network" \
-  -v "$nginx_dir/frontend.react.conf:/etc/nginx/frontend.conf:ro" "$network" >/dev/null
+docker run -d --name "$network-nginx" --network "$network" "$network" >/dev/null
 
 request() {
   docker exec "$network-web" wget -q -O - "http://$network-nginx:8888$1"

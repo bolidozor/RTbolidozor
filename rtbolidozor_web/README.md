@@ -1,7 +1,7 @@
 # RTbolidozor web
 
-The React frontend of rtbolidozor.astro.cz. It will replace `rtbolidozor_frontend` (Vue), which the site still
-runs by default.
+The React frontend of rtbolidozor.astro.cz. It replaced the Vue one, which stays in the git history up to
+commit 45e458a.
 
 ```sh
 npm ci
@@ -23,4 +23,12 @@ save a picture of every page.
 
 Every push to `nextgen` that changes this directory is tested and published by GitHub Actions as
 `ghcr.io/bolidozor/bolidozor-web`, tagged `nextgen` and `sha-<commit>`.
-[`docker-compose.react.yml`](../docker-compose.react.yml) says how to switch the site to it and back.
+
+On the server, in the repository's directory:
+
+```sh
+docker compose pull web && docker compose up -d --no-deps web && docker compose exec nginx nginx -s reload
+```
+
+nginx needs the reload because the new container can get another address. To run an older build, put its tag in front
+of both `docker compose` commands for `web`, for example `WEB_TAG=sha-45e458a`.

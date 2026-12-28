@@ -69,21 +69,11 @@ services:
     command: python3 manage.py qcluster
 
 
-  vue:
-    image: node:latest
-    container_name: bolidozor-vue
+  # Built by .github/workflows/web.yml from rtbolidozor_web. WEB_TAG=sha-... runs an older build.
+  web:
+    image: ghcr.io/bolidozor/bolidozor-web:${WEB_TAG:-nextgen}
+    container_name: bolidozor-web
     restart: unless-stopped
-    build:
-      context: ./rtbolidozor_frontend
-      dockerfile: Dockerfile_vue
-    #command: npm run build
-    volumes:
-    #  #- /data/bolidozor/vue:/app
-      - ./rtbolidozor_frontend/src:/usr/src/app/src
-    #ports:
-    #  - 8010:8080
-    env_file:
-      - /data/bolidozor/.env
     networks:
       - internal_net
 
@@ -123,7 +113,7 @@ services:
       - 8888:8888
     depends_on:
       - django
-      - vue
+      - web
       - websocket
     networks:
       - internal_net
@@ -144,6 +134,5 @@ networks:
 volumes:
   django_data:
   websocket_data:
-  vue_data:
   redis_data:
   postgres_data:
