@@ -382,4 +382,9 @@ class SnapshotTimeTest(TestCase):
                        for c in self.client.get(f'/api/v1/snapshots/{asked:%Y-%m-%dT%H:%M:%S}+00:00/').json()}
             self.assertEqual(len(columns['NEW-R1']), 4)
             self.assertEqual(columns['OLD-R1'], columns['NEW-R1'])
+            # Web posila cas bez pasma
+            answer = self.client.get(f'/api/v1/snapshots/{asked:%Y%m%dT%H%M%S}/')
+            self.assertEqual(answer.status_code, 200)
+            self.assertEqual({c['station_info']['identifier']: [(s['timestamp'], s['duration']) for s in c['snapshots']]
+                              for c in answer.json()}, columns)
         self.assertEqual(len(snapshots_between(start, start)), 2)

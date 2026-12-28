@@ -72,7 +72,11 @@ class SnapshotListAtTime(APIView):
 
         except ValueError:
             return Response({"error": "Invalid timestamp format"}, status=400)
-        
+
+        # Web posila cas bez pasma, mysli tim UTC
+        if timezone.is_naive(timestamp):
+            timestamp = timezone.make_aware(timestamp, timezone.utc)
+
         # Web ukazuje 1,5 minuty na obe strany; snimek trva minutu
         snapshots = snapshots_between(timestamp - timedelta(seconds=150), timestamp + timedelta(seconds=90))
         station_snapshots = {}
