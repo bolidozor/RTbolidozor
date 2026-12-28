@@ -231,8 +231,11 @@ def store_chance_matches(day):
                                    for i, (t, s, d, exact) in enumerate(events)]))
                  for shift in CHANCE_SHIFTS) / len(CHANCE_SHIFTS)
     found = MultiStationEvent.objects.filter(timestamp__range=(start, end)).exclude(status='cancelled').count()
-    row, _ = CachedStats.objects.get_or_create(key='multibolid_chance', defaults={'data': {}})
-    row.data[f'{start:%Y-%m-%d}'] = {'found': found, 'by_chance': round(chance, 2)}
-    row.data = dict(sorted(row.data.items())[-CHANCE_DAYS:])
-    row.save()
-    return row.data[f'{start:%Y-%m-%d}']
+    result = {'found': found, 'by_chance': round(chance, 2)}
+    CachedStats.objects.get_or_create(key='multibolid_chance', defaults={'data': {}})
+    with transaction.atomic():      # ruzne mesice se mohou pocitat soucasne
+        row = CachedStats.objects.select_for_update().get(key='multibolid_chance')
+        row.data[f'{start:%Y-%m-%d}'] = result
+        row.data = dict(sorted(row.data.items())[-CHANCE_DAYS:])
+        row.save()
+    return result

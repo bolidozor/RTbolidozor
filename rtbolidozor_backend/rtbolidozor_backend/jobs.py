@@ -6,7 +6,7 @@ from django import forms
 from django_q.models import OrmQ
 from django_q.tasks import async_task
 
-from . import multibolids, tasks, worker_state
+from . import multibolids, tasks, time_calibration, worker_state
 
 GROUP = 'internal:'         # and the name of who started the task
 
@@ -43,6 +43,12 @@ def _index(start, end):
             return f'{indexed}; {tasks.backfill_params(date_from=start, date_to=end)}'
 
 
+def _calibrate(start, end):
+    # The hourly calibration doesn't touch days this old, so it need not wait, and several months can run side by side
+    old = start < datetime.now(timezone.utc) - time_calibration.KEEP_READINGS - timedelta(days=3)
+    return tasks.check_time_calibration(start, lock=f'calibrate_{start:%Y-%m}' if old else 'calibrate_time')
+
+
 def _regroup(start, end):
     with tasks.task_timeout(1700, 'regroup_days'):
         return {**multibolids.recompute(start, end), 'by_chance': multibolids.store_chance_matches(start)}
@@ -58,7 +64,7 @@ def index_days(day, last, by):
 
 
 def calibrate_days(day, last, by):
-    return _one_day(calibrate_days, lambda start, end: tasks.check_time_calibration(start), day, last, by)
+    return _one_day(calibrate_days, _calibrate, day, last, by)
 
 
 def regroup_days(day, last, by):

@@ -193,6 +193,14 @@ class DaysTest(TestCase):
         self.run_day(lambda start, end: 'skipped: calibrate_time is running')
         self.assertEqual(self.next, ['2026-02-01'])
 
+    def test_old_months_are_calibrated_side_by_side(self):
+        today = datetime.now(timezone.utc)
+        for start, lock in ((datetime(2026, 6, 5, tzinfo=timezone.utc), 'calibrate_2026-06'),
+                            (today - timedelta(days=2), 'calibrate_time')):
+            with patch.object(tasks, 'check_time_calibration') as check:
+                jobs._calibrate(start, start + timedelta(days=1))
+            check.assert_called_once_with(start, lock=lock)
+
     def test_failed_day_does_not_end_the_rest_but_a_stopped_one_does(self):
         def fail(start, end):
             raise ValueError

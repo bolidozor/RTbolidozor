@@ -145,6 +145,20 @@ class CalibrationTest(TestCase):
         marks = TimeMark.objects.count()
         self.assertEqual(marks, len({(m.recording_id, m.utc) for m in TimeMark.objects.all()}))
 
+    def test_old_day_leaves_readings_of_other_months(self):
+        fake = self.fake()
+        for day in (0, 30):
+            fake.snapshots(T0 + timedelta(days=day), self.hour(24 * day + 2))
+        station = Station.objects.get(pk=NAME)
+        tc.sync_readings(station, tc.find_station_dirs(self.root)[NAME],
+                         T0 + timedelta(days=30), self.hour(24 * 30 + 2))
+        others = set(ClockReading.objects.values_list('pk', flat=True))
+        self.assertTrue(others)
+        tc.check_day(T0, self.root, now=T0 + timedelta(days=100))
+        tc.check_day(T0 + timedelta(days=2), self.root, now=T0 + timedelta(days=100))
+        self.assertEqual(set(ClockReading.objects.values_list('pk', flat=True)) & others, others)
+        self.assertFalse(ClockReading.objects.filter(start_ms__lt=tc.to_ms(T0 + timedelta(hours=2))).exists())
+
     def test_known_marks_are_not_read_again(self):
         fake = self.fake()
         fake.snapshots(T0, self.hour(2))

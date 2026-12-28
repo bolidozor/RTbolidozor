@@ -833,5 +833,7 @@ def check_day(day=None, root=None, now=None):
     start = (day or now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     result = _for_all_stations(
         root, lambda station, dirs: _calibrate_if_data(station, dirs, start, start + timedelta(days=1), True, now))
-    ClockReading.objects.filter(start_ms__lt=to_ms(now - KEEP_READINGS)).delete()
+    # Jen dva dny pred hranici, starsi obdobi muze prave pocitat jiny proces
+    limit = min(now - KEEP_READINGS, start - FRESH_CONTEXT)
+    ClockReading.objects.filter(start_ms__range=(to_ms(limit - timedelta(days=2)), to_ms(limit))).delete()
     return result

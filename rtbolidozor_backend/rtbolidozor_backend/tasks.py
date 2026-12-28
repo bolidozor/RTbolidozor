@@ -276,10 +276,10 @@ def calibrate_time():
             return result
 
 
-def check_time_calibration(day=None):
+def check_time_calibration(day=None, lock='calibrate_time'):
     """Kazdou noc: vypocet celeho vcerejsiho dne znovu a oprava rozdilu."""
     for _ in range(8):
-        with task_lock('calibrate_time', timeout=3600) as acquired:
+        with task_lock(lock, timeout=3600) as acquired:
             if acquired:
                 with task_timeout(3000, 'check_time_calibration'):
                     day = day or datetime.now(timezone.utc) - timedelta(days=1)
@@ -289,7 +289,7 @@ def check_time_calibration(day=None):
                     result['multibolids_by_chance'] = multibolids.store_chance_matches(day)
                     return result
         time.sleep(60)      # hodinova kalibrace pracuje se stejnymi zaznamy
-    return "skipped: calibrate_time is running"
+    return f"skipped: {lock} is running"
 
 
 def match_gmn(since=None):
