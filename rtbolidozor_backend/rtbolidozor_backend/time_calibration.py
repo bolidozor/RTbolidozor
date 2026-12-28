@@ -793,7 +793,7 @@ def calibrate_late_events(root=None, now=None):
     late = Event.objects.filter(
         Q(time_source__isnull=True) | Q(time_source='estimate'), met_file__isnull=False,
         obs_start_time__range=(now - LATE_LIMIT, now - LATE_AFTER))
-    began, done, tried = time.monotonic(), 0, set()
+    began, days, tried = time.monotonic(), set(), set()
     while time.monotonic() - began < LATE_BUDGET:
         event = late.exclude(pk__in=tried).order_by('-obs_start_time').select_related('station').first()
         if not event:
@@ -810,8 +810,8 @@ def calibrate_late_events(root=None, now=None):
         # Zaznamy, ktere uz v ulozisti nejsou, by se jinak zkousely kazdou hodinu
         late.filter(station=event.station, obs_start_time__range=(day, day + timedelta(days=1))).update(
             time_source='none', corrected_time_flag=False)
-        done += 1
-    return done
+        days.add(day)
+    return sorted(days)
 
 
 def check_day(day=None, root=None, now=None):

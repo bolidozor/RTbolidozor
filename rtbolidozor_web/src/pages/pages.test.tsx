@@ -149,6 +149,27 @@ describe('multi-station events', () => {
   })
 })
 
+describe('state of a multi-station event', () => {
+  const calibrated = {
+    ...event(1, '2026-12-27T10:15:09Z'),
+    corrected_start_time: '2026-12-27T10:15:00.123456Z',
+    time_source: 'gps' as const,
+  }
+
+  it('shows corrected times and marks preliminary groups', async () => {
+    mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), status: 'preliminary' }]) })
+    renderApp('/multibolid')
+    expect(await screen.findByText('preliminary')).toBeInTheDocument()
+    expect(screen.getByRole('table', { hidden: true })).toHaveTextContent('10:15:00.123GPS')
+  })
+
+  it('explains a cancelled group', async () => {
+    mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), status: 'cancelled' }]) })
+    renderApp('/multibolid?id=abc')
+    expect(await screen.findByText(/fewer than three stations/)).toBeInTheDocument()
+  })
+})
+
 describe('snapshot viewer', () => {
   it('moves by a minute and keeps the time in the address', async () => {
     const requests = mockApi({

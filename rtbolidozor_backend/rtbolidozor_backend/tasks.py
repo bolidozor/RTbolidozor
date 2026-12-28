@@ -13,6 +13,7 @@ import pandas as pd
 
 import redis as redis_lib
 from django.db.models import Q
+from . import multibolids
 from .models import Snapshot, File, Event, Station, MultiStationEvent
 from .snapshot_times import snapshot_time
 from .station_status import mark_active, update_all_stations
@@ -247,7 +248,12 @@ def calibrate_time():
             print("calibrate_time: jiz bezi, preskakuji")
             return "skipped: already running"
         with task_timeout(2100, 'calibrate_time'):
-            return calibrate_hour()
+            now = datetime.now(timezone.utc)
+            result = calibrate_hour(now=now)
+            result['multibolids'] = multibolids.recompute(now - timedelta(hours=5), now)
+            for day in result['late_days']:
+                multibolids.recompute(day, day + timedelta(days=1))
+            return result
 
 
 def check_time_calibration(day=None):
@@ -256,101 +262,24 @@ def check_time_calibration(day=None):
         with task_lock('calibrate_time', timeout=3600) as acquired:
             if acquired:
                 with task_timeout(3000, 'check_time_calibration'):
-                    return check_day(day)
+                    day = day or datetime.now(timezone.utc) - timedelta(days=1)
+                    day = day.replace(hour=0, minute=0, second=0, microsecond=0)
+                    result = check_day(day)
+                    result['multibolids'] = multibolids.recompute(day, day + timedelta(days=1))
+                    result['multibolids_by_chance'] = multibolids.store_chance_matches(day)
+                    return result
         time.sleep(60)      # hodinova kalibrace pracuje se stejnymi zaznamy
     return "skipped: calibrate_time is running"
 
 
-class MeteorClusterer:
-    def __init__(self, min_duration_bolid=3, min_duration=1, max_offset=5, date_from=None, date_to=None):
-        self.min_duration_bolid = min_duration_bolid
-        self.min_duration = min_duration
-        self.max_offset = timedelta(seconds=max_offset)
-        self.cluster_time_tolerance = timedelta(seconds=8)
-        self.date_from = date_from if date_from else datetime.now(timezone.utc) - timedelta(days=30)
-        self.date_to = date_to if date_to else datetime.now(timezone.utc)
-
-        self.run()
-    
-
-    def find_existing_cluster(self, event_time):
-        # Hledá již existující klastr v podobném časovém okně
-        return MultiStationEvent.objects.filter(
-            timestamp__range=(event_time - self.cluster_time_tolerance, event_time + self.cluster_time_tolerance)
-        ).first()
-
-    def find_match(self):
-        print("Minimalni delka bolidu je stanovena na", self.min_duration_bolid, "s. Minimalni delka derivatu je", self.min_duration, "s")
-        print("Maximalni casova odchylka je", self.max_offset.seconds, "s")
-        
-        # Vyhledání všech událostí, které splňují kritéria
-        events = Event.objects.filter(
-            duration__gt=self.min_duration_bolid,
-            obs_start_time__range=(self.date_from, self.date_to)
-        ).order_by('-obs_start_time')[:200]
-
-        for event in events:
-            print(f"Mám vybranou událost: {event.id}, {event.obs_start_time}, {event.duration}")
-            
-            # Najít okolní události v časovém okně
-            near_events = Event.objects.filter(
-                obs_start_time__range=(event.obs_start_time - self.max_offset, event.obs_start_time + self.max_offset),
-                #duration__gt=self.min_duration
-            ).exclude(other_stations__isnull=False)[:20]
-
-            if len(near_events) > 3:
-                existing_cluster = self.find_existing_cluster(event.obs_start_time)
-
-                if existing_cluster:
-                    print(f"Existující klastr nalezen s ID {existing_cluster.id}, přidávám události.")
-                    cluster = existing_cluster
-                else:
-                    # Vytvoření nového MultiStationEvent (klastru)
-                    cluster_time = event.obs_start_time  # Nebo průměrný čas z událostí
-                    cluster = MultiStationEvent.objects.create(timestamp=cluster_time)
-                    print(f"Vytvořen nový MultiStationEvent s ID {cluster.id}.")
-
-                # Přidání událostí do klastru
-                for near_event in near_events:
-                    cluster.events.add(near_event)
-                
-                print(f"Klastr s ID {cluster.id} obsahuje nyní {cluster.events.count()} událostí.")
-     
-                for event in near_events:
-                    print(f" --- Událost {event.id}, {event.obs_start_time}, {event.duration}, {event.station}")
-
-            else:
-                print("Nalezeno méně než 3 události, nevytvářím klastr.")
-
-    def run(self):
-        self.find_match()
-
-
-def find_multibolid():
-    start = datetime.now()
-    metadata = {}
-    
-    for event in Event.objects.filter(duration__gt=1):
-        print("Event: ", event.obs_start_time, event.corrected_start_time, event.duration, event)
-
-
-    
-    metadata['duration'] = datetime.now() - start
-    print("StationStatusUpdate, duration: ", datetime.now() - start)
-    return metadata
-
-# def spustit_uloha():
-#     async_task('rtbolidozor_backend.tasks.file_index', 'param1', 'param2')
-
 def run_meteor_clusterer():
-    """Wrapper pro django-Q scheduler - spouští MeteorClusterer."""
-    with task_lock('run_meteor_clusterer', timeout=1800) as acquired:
+    """Predbezne multibolidy z udalosti, na ktere jeste neprisla hodinova kalibrace."""
+    with task_lock('run_meteor_clusterer', timeout=600) as acquired:
         if not acquired:
             print("run_meteor_clusterer: jiz bezi, preskakuji")
             return "skipped: already running"
-        with task_timeout(900, 'run_meteor_clusterer'):
-            clusterer = MeteorClusterer()
-            return "MeteorClusterer dokoncen"
+        with task_timeout(300, 'run_meteor_clusterer'):
+            return multibolids.recompute_estimated()
 
 
 def _met_path_to_meta_csv(path):
@@ -661,7 +590,7 @@ def _generate_statistics():
         .order_by('-count'))
 
     multibolid_counts = {}
-    for mse in MultiStationEvent.objects.prefetch_related('events__station'):
+    for mse in MultiStationEvent.objects.exclude(status='cancelled').prefetch_related('events__station'):
         for ev in mse.events.all():
             sid = ev.station.identifier
             multibolid_counts[sid] = multibolid_counts.get(sid, 0) + 1
@@ -705,7 +634,7 @@ def _generate_statistics():
 
     # ── Summary ────────────────────────────────────────────────────────────────
     total_events = Event.objects.count()
-    total_multibolid = MultiStationEvent.objects.count()
+    total_multibolid = MultiStationEvent.objects.exclude(status='cancelled').count()
     active_stations = Station.objects.filter(status='active').count()
     agg = Event.objects.filter(duration__isnull=False).aggregate(avg=Avg('duration'), mn=Min('obs_start_time'), mx=Max('obs_start_time'))
 

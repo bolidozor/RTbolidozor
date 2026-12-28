@@ -8,8 +8,8 @@ import {
   type MeteorEvent,
   type StationSnapshots,
 } from '../lib/api'
-import { formatDateTime, toSeconds } from '../lib/time'
-import { eventTime } from '../lib/timeline'
+import { formatDate, formatDateTime, formatPreciseClock, toSeconds } from '../lib/time'
+import { eventTime, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import Js9Image from './Js9Image'
 import { Icon } from './ui'
@@ -45,9 +45,15 @@ export default function EventDetail({ event, viewer, onClose, onPrevious, onNext
     card.current?.scrollIntoView({ block: 'nearest' })
   }, [])
 
+  const corrected = event.corrected_start_time
   const facts = [
     ['Observed start', formatDateTime(event.obs_start_time)],
-    ...(event.corrected_start_time ? [['Corrected start', formatDateTime(event.corrected_start_time)]] : []),
+    ...(corrected
+      ? [
+          ['Corrected start', `${formatDate(corrected)} ${formatPreciseClock(corrected)} UTC`],
+          ['Time from', timeSource(event)],
+        ]
+      : []),
     ['Duration', number(event.duration, 3, ' s')],
     ['Peak frequency', number(event.peak_frequency, 1, ' Hz')],
     ['Magnitude', number(event.magnitude, 3)],

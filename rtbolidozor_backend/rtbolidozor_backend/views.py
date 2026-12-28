@@ -129,7 +129,8 @@ class MultiStationEventViewSet(APIView):
         paginator = PageNumberPagination()
         paginator.page_size = int(request.query_params.get('page_size', 10))
 
-        events = MultiStationEvent.objects.all().order_by('-timestamp')
+        events = MultiStationEvent.objects.prefetch_related(
+            'events__station', 'events__met_file', 'events__raw_file').order_by('-timestamp')
         from_param = request.query_params.get('from')
         to_param   = request.query_params.get('to')
         id_param   = request.query_params.get('id')
@@ -138,11 +139,25 @@ class MultiStationEventViewSet(APIView):
         if to_param:
             events = events.filter(timestamp__lte=to_param)
         if id_param:
-            events = events.filter(id=id_param)
+            # Stara adresa vede na multibolid, se kterym se spojila; zruseny se vraci se svym stavem
+            events = events.filter(id=self.current_id(id_param))
+        else:
+            events = events.exclude(status='cancelled')
         result_page = paginator.paginate_queryset(events, request)
         serializer = MultiStationEventSerializer(result_page, many=True)
         return paginator.get_paginated_response(serializer.data)
 
+    @staticmethod
+    def current_id(multibolid_id):
+        seen = set()
+        while multibolid_id not in seen:
+            seen.add(multibolid_id)
+            target = MultiStationEvent.objects.filter(
+                id=multibolid_id, replaced_by__isnull=False).values_list('replaced_by', flat=True).first()
+            if target is None:
+                break
+            multibolid_id = target
+        return multibolid_id
 
 
 class EventPagination(PageNumberPagination):

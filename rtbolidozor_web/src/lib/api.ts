@@ -26,6 +26,9 @@ export interface MeteorEvent {
   id: number
   obs_start_time: string
   corrected_start_time: string | null
+  time_source: 'gps' | 'gps_interp' | 'ntp' | 'estimate' | 'none' | null
+  /** 95 % error of the corrected time in seconds. */
+  time_error: number | null
   peak_frequency: number | null
   magnitude: number | null
   duration: number | null
@@ -37,6 +40,7 @@ export interface MeteorEvent {
 export interface MultiStationEvent {
   id: string
   timestamp: string
+  status: 'preliminary' | 'precise' | 'cancelled'
   events: MeteorEvent[]
 }
 

@@ -81,7 +81,6 @@ class StationAdmin(ExportMixin, admin.ModelAdmin):
 admin.site.register(BolidozorUser)
 
 admin.site.register(Event)
-admin.site.register(MultiStationEvent)
 admin.site.register(Snapshot)
 #admin.site.register(EventMetadata)
 
@@ -98,6 +97,14 @@ class CachedStatsAdmin(admin.ModelAdmin):
         from .tasks import generate_statistics
         result = generate_statistics()
         self.message_user(request, result, messages.SUCCESS)
+
+
+@admin.register(MultiStationEvent)
+class MultiStationEventAdmin(admin.ModelAdmin):
+    list_display = ('timestamp', 'status', 'created_at', 'changed_at')
+    list_filter = ('status',)
+    ordering = ('-timestamp',)
+    raw_id_fields = ('events', 'replaced_by')
 
 
 @admin.register(TimeStatistics)

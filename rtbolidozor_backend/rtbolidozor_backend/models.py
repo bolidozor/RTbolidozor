@@ -155,7 +155,7 @@ class Event(models.Model):
     magnitude = models.FloatField(null=True)
     duration = models.FloatField(null=True, help_text="Duration of the event in seconds")
     corrected_time_flag = models.BooleanField(null=True, default=False, help_text="Flag indicating if the time is corrected")
-    corrected_start_time = models.DateTimeField(null=True, help_text="Corrected start time of the event")
+    corrected_start_time = models.DateTimeField(null=True, db_index=True, help_text="Corrected start time of the event")
     time_source = models.CharField(max_length=12, choices=TIME_SOURCES, null=True, blank=True, db_index=True, help_text="Where the corrected time comes from; empty until the first attempt")
     time_error = models.FloatField(null=True, blank=True, help_text="Estimated error of the corrected time in seconds")
 #TODO: pridat noise 
@@ -271,8 +271,18 @@ class CachedStats(models.Model):
 
 
 class MultiStationEvent(UUIDMixin):
-    timestamp = models.DateTimeField()
+    STATUS_CHOICES = [
+        ('preliminary', 'Preliminary'),
+        ('precise', 'Precise'),
+        ('cancelled', 'Cancelled'),
+    ]
+
+    timestamp = models.DateTimeField(help_text="Mean start of the recordings")
     events = models.ManyToManyField('Event', related_name='other_stations')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='preliminary', db_index=True)
+    replaced_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replaces', help_text="The multi-station event this one was merged into")
+    created_at = models.DateTimeField(auto_now_add=True, null=True)
+    changed_at = models.DateTimeField(null=True, blank=True, db_index=True, help_text="Last change of the recordings, times or status")
 
     def __str__(self):
         return f"MultiStationEvent at {self.timestamp}"
@@ -282,6 +292,6 @@ def update_timestamp(sender, instance, action, **kwargs):
     if action in ['post_add', 'post_remove', 'post_clear']:
         events = instance.events.all()
         if events.exists():
-            avg_timestamp = sum(event.obs_start_time.timestamp() for event in events) / events.count()
+            avg_timestamp = sum((event.corrected_start_time or event.obs_start_time).timestamp() for event in events) / events.count()
             instance.timestamp = make_aware(datetime.fromtimestamp(avg_timestamp))
             instance.save()

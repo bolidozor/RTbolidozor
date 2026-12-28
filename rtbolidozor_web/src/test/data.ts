@@ -35,6 +35,8 @@ export function event(id: number, time: string, at = station('AAA-R1')): MeteorE
     id,
     obs_start_time: time,
     corrected_start_time: null,
+    time_source: null,
+    time_error: null,
     peak_frequency: 26543.21,
     magnitude: 1.2345,
     duration: 0.5,
@@ -45,7 +47,7 @@ export function event(id: number, time: string, at = station('AAA-R1')): MeteorE
 }
 
 export function group(id: string, events: MeteorEvent[]): MultiStationEvent {
-  return { id, timestamp: events[0].obs_start_time, events }
+  return { id, timestamp: events[0].obs_start_time, status: 'precise', events }
 }
 
 export function page<T>(results: T[], more: Partial<{ count: number; next: string }> = {}) {

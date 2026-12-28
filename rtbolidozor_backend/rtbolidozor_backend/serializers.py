@@ -62,7 +62,7 @@ class MultiStationEventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MultiStationEvent
-        fields = ['id', 'timestamp', 'events']
+        fields = ['id', 'timestamp', 'status', 'changed_at', 'events']
 
 
 class TimeStatisticsSerializer(serializers.ModelSerializer):

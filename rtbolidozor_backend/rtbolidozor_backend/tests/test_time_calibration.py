@@ -247,12 +247,12 @@ class CalibrationTest(TestCase):
         event = self.event(list(fake.truth)[2])
         lost = self.event(f'{T0:%Y%m%d%H}4500000_{NAME}')      # soubor uz v ulozisti neni
         now = T0 + timedelta(days=3)
-        self.assertEqual(tc.calibrate_late_events(self.root, now), 1)
+        self.assertEqual(tc.calibrate_late_events(self.root, now), [T0.replace(hour=0)])
         event.refresh_from_db()
         lost.refresh_from_db()
         self.assertIn(event.time_source, ('gps', 'gps_interp'))
         self.assertEqual(lost.time_source, 'none')
-        self.assertEqual(tc.calibrate_late_events(self.root, now), 0)
+        self.assertEqual(tc.calibrate_late_events(self.root, now), [])
 
     def test_statistics_api(self):
         for i in range(3):
