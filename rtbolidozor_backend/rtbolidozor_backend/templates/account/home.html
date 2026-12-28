@@ -7,7 +7,7 @@
   state here, edit it and get an e-mail when it stops working.</p>
 {% if configured %}
 <form method="post" action="{% provider_login_url 'github' next=next %}">{% csrf_token %}<button>Sign in with GitHub</button></form>
-<p class="help">A new account cannot change anything until an administrator assigns a station to it.
+<p class="help">With a new account you can rate multibolids. It cannot change anything else until an administrator assigns a station to it.
   We read your GitHub name and e-mail address.</p>
 {% else %}
 <p>Signing in with GitHub is not set up yet.</p>

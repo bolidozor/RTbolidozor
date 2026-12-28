@@ -17,6 +17,7 @@ from django_q.models import Task
 
 from . import jobs, reports, worker_state
 from .models import TIME_SOURCES, Event, File, GmnMatch, GmnRecording, MultiStationEvent, Snapshot, Station
+from .rating import rating
 
 SIZE = 50
 COUNT_EXACTLY = 200_000     # rows
@@ -168,15 +169,24 @@ def _head_echoes(match):
     return sum(in_report.get(str(row.event_id), (None, row.head_measured))[1] for row in match.recordings.all())
 
 
+def _stars(row):
+    if row.status == 'cancelled':
+        return ''
+    found = rating(row)
+    votes = found['votes']
+    return f"{found['stars']:.1f} ★" + (f", {votes} vote{'s' if votes > 1 else ''}" if votes else '')
+
+
 STATION = Column('Station', lambda row: row.station_id)
 
 TABLES = {
     'multibolids': Table(
         'Multibolids',
         lambda: MultiStationEvent.objects.defer('metadata').prefetch_related(
-            Prefetch('events', Event.objects.only('station_id')), 'gmn_matches__trajectory'),
+            Prefetch('events', Event.objects.only('station_id', 'time_source')), 'gmn_matches__trajectory', 'votes'),
         'timestamp', [
             Column('Time (UTC)', lambda row: _time(row.timestamp), _multibolid_page),
+            Column('Stars', _stars, lambda row: reverse('multibolid', args=[row.pk])),
             Column('Status', lambda row: row.get_status_display()),
             Column('Stations', lambda row: ', '.join(sorted({event.station_id for event in row.events.all()}))),
             Column('Cameras (GMN)', lambda row: ', '.join(

@@ -54,6 +54,18 @@ export interface MultiStationEvent {
   report?: string | null
   /** At how many stations the head echo was measured, null until the report is made. Only when asked for. */
   doppler_stations?: number | null
+  /** Sent together with doppler_stations. */
+  rating?: Rating
+}
+
+/** Stars from 0 to 5: the automatic rating, which counts as two votes, together with votes of people. */
+export interface Rating {
+  stars: number
+  automatic: number
+  /** The automatic rating is their sum. */
+  parts: { stations: number; times: number; cameras: number; head: number }
+  votes: number
+  votes_average: number | null
 }
 
 /** Path of a meteor from the Global Meteor Network. Heights in km, speeds in km/s. */

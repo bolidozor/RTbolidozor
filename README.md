@@ -23,7 +23,7 @@ change event") in the admin and create a token for it there.
 
 ## Station managers
 
-Anybody can sign in with GitHub at `/portal/account/`, but a new account can only read the data. An administrator assigns stations
+Anybody can sign in with GitHub at `/portal/account/`, but a new account can only read the data and rate multibolids. An administrator assigns stations
 to it in the admin, at the station or at the user; a station can have more managers and a manager more stations.
 
 Managers see the state of their stations, edit the name, location and metadata, and switch a station to maintenance or
@@ -44,6 +44,12 @@ old ones.
 
 Everybody who is signed in can page through the data: multibolids, meteors, GMN matches, snapshots, files and stations.
 Links to edit them appear only to staff who may change them.
+
+**Stars.** Every multibolid has 0 to 5 stars. The automatic rating is the sum of four parts: stations (3: 1, 4: 1.5,
+5 or more: 2), verified times of all recordings (0.5), a match with GMN (candidate 0.5, probable 1, confirmed 1.5) and a
+measured head echo (one station 0.5, more 1). It is computed when it is shown, so it is always up to date. Everybody who
+is signed in has one vote at `/portal/multibolid/<id>/` and can change it or take it back. The result is an average in
+which the automatic rating counts as two votes. The rules are in `rating.py`.
 
 Staff also see `/portal/tasks/`, refreshed every 3 seconds: what the server is working on, what waits and what has
 finished. Every staff account can start and stop tasks.

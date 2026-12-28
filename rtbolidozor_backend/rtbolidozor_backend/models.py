@@ -1,7 +1,7 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 import uuid
-from django.db.models.signals import m2m_changed
+from django.db.models.signals import m2m_changed, post_save
 from django.dispatch import receiver
 from django.utils.timezone import make_aware
 from datetime import datetime
@@ -333,6 +333,30 @@ def update_timestamp(sender, instance, action, **kwargs):
             avg_timestamp = sum((event.corrected_start_time or event.obs_start_time).timestamp() for event in events) / events.count()
             instance.timestamp = make_aware(datetime.fromtimestamp(avg_timestamp))
             instance.save()
+
+
+class MultibolidVote(models.Model):
+    """Stars that one person gave to a multi-station event; see rating.py."""
+    id = models.BigAutoField(primary_key=True)
+    multibolid = models.ForeignKey(MultiStationEvent, on_delete=models.CASCADE, related_name='votes')
+    user = models.ForeignKey(BolidozorUser, on_delete=models.CASCADE, related_name='multibolid_votes')
+    stars = models.PositiveSmallIntegerField(help_text="0 to 5")
+    changed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['multibolid', 'user'], name='unique_multibolid_vote'),
+            models.CheckConstraint(condition=models.Q(stars__lte=5), name='multibolid_vote_stars'),
+        ]
+
+
+@receiver(post_save, sender=MultiStationEvent)
+def move_votes(sender, instance, **kwargs):
+    """Votes follow an event that was merged into another. Who voted for both keeps the vote for the other."""
+    if instance.replaced_by_id:
+        voted = MultibolidVote.objects.filter(multibolid=instance.replaced_by_id).values('user')
+        MultibolidVote.objects.filter(multibolid=instance.pk).exclude(user__in=voted).update(
+            multibolid=instance.replaced_by_id)
 
 
 class GmnTrajectory(models.Model):

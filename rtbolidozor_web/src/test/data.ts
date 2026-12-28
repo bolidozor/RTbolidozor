@@ -5,6 +5,7 @@ import type {
   GmnMatch,
   MultiStationEvent,
   Observatory,
+  Rating,
   Snapshot,
   Station,
   StationSnapshots,
@@ -50,6 +51,10 @@ export function event(id: number, time: string, at = station('AAA-R1')): MeteorE
 
 export function group(id: string, events: MeteorEvent[]): MultiStationEvent {
   return { id, timestamp: events[0].obs_start_time, status: 'precise', events }
+}
+
+export function rating(more: Partial<Rating> = {}): Rating {
+  return { stars: 3.5, automatic: 3.5, parts: { stations: 1.5, times: 0.5, cameras: 1.5, head: 0 }, votes: 0, votes_average: null, ...more }
 }
 
 export function gmnMatch(events: MeteorEvent[], more: Partial<GmnMatch> = {}): GmnMatch {

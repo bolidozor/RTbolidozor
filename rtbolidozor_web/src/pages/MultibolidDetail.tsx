@@ -7,6 +7,7 @@ import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
+import Stars from './Stars'
 import './Multibolid.css'
 import './MultibolidDetail.css'
 import { GroupStatus, Icon, Notice, PageHead } from './ui'
@@ -159,6 +160,7 @@ function Detail({ group }: { group: MultiStationEvent }) {
       <PageHead title={formatDateTime(timestamp)}>
         One meteor heard by several stations at the same moment. <GroupStatus group={group} />
       </PageHead>
+      <Stars group={group} details />
       <GroupCounts group={group} />
       <div className="actions">
         <Link to={`/snapView?time=${toSeconds(parseUtc(timestamp)!)}`} className="button">

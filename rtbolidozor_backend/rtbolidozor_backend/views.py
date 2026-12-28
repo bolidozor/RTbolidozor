@@ -11,13 +11,14 @@ from rest_framework.pagination import PageNumberPagination
 
 from .gmn import best_first
 from .metadata import patch, validate_metadata
+from . import rating
 from .models import GmnMatch, GmnRecording, Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
 from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, StationWithMetadataSerializer, SnapshotSerializer, MultiStationEventSerializer, MultiStationEventWithDopplerSerializer, MultiStationEventDetailSerializer, EventSerializer, TimeStatisticsSerializer
 from .snapshot_times import snapshots_between
 from rest_framework import generics
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Prefetch
+from django.db.models import Exists, OuterRef, Prefetch, prefetch_related_objects
 
 from django.utils import timezone
 from datetime import timedelta, timezone as datetime_timezone
@@ -168,6 +169,8 @@ class MultiStationEventViewSet(APIView):
         with_doppler = request.query_params.get('doppler') and paginator.page_size <= 100
         kind = (MultiStationEventDetailSerializer if id_param else
                 MultiStationEventWithDopplerSerializer if with_doppler else MultiStationEventSerializer)
+        if kind is not MultiStationEventSerializer:
+            prefetch_related_objects(result_page, *rating.PREFETCH)
         serializer = kind(result_page, many=True)
         return paginator.get_paginated_response(serializer.data)
 

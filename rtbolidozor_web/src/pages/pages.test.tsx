@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { MultiStationEvent } from '../lib/api'
-import { event, gmnMatch, group, meteorReport, observatory, page, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
+import { event, gmnMatch, group, meteorReport, observatory, page, rating, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
 import { mockApi, renderApp } from '../test/render'
 
 // jsdom cannot draw SVG charts; the chart data has its own tests.
@@ -169,6 +169,30 @@ describe('multi-station events', () => {
       'Stations2GMN camerasno matchDoppler measured0 of 2',
       'Stations2GMN cameras5Doppler measured1 of 2',
     ])
+  })
+
+  it('shows stars with votes and a link to vote, but not for cancelled events', async () => {
+    const voted = { ...groups[0], rating: rating({ stars: 3.8, votes: 1, votes_average: 4.5 }) }
+    mockApi({
+      '/api/v1/multiStationEvent/': page([voted, { ...voted, id: 'x', rating: rating() }, { ...voted, id: 'y', status: 'cancelled' as const }]),
+    })
+    renderApp('/multibolid')
+    expect(await screen.findByRole('img', { name: 'Rating 3.8 of 5 stars' })).toBeInTheDocument()
+    expect(screen.getByText('1 vote')).toBeInTheDocument()
+    expect(screen.getByText('automatic')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Rate' }).map((link) => link.getAttribute('href'))).toEqual([
+      '/portal/multibolid/abc/',
+      '/portal/multibolid/x/',
+    ])
+  })
+
+  it('explains the rating on the page of one event', async () => {
+    mockApi({
+      '/api/v1/multiStationEvent/': page([{ ...groups[0], rating: rating({ stars: 3.8, votes: 1, votes_average: 4.5 }) }]),
+      '/api/v1/observatories/': [],
+    })
+    renderApp('/multibolid/abc')
+    expect(await screen.findByText(/^Automatic rating 3.5: stations 1.5/)).toHaveTextContent('People gave 4.5 on average (1).')
   })
 
   it('opens the page of one event from the list', async () => {

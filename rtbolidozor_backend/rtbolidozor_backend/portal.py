@@ -5,15 +5,17 @@ from datetime import datetime, timedelta, timezone
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import OperationalError, connection, transaction
+from django.db.models import Prefetch
 from django.http import Http404, HttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django_q.conf import Conf
 from django_q.models import OrmQ, Schedule, Task
 
-from . import jobs, task_logs, worker_state
+from . import jobs, rating, reports, task_logs, worker_state
+from .models import Event, MultibolidVote, MultiStationEvent
 from .portal_tables import TABLES
 
 
@@ -198,6 +200,32 @@ def task_log(request, pk):
     response = HttpResponse(log or '', content_type='text/plain; charset=utf-8')
     response['X-Task-Ended'] = 'yes' if row and not running else 'no'
     return response
+
+
+@never_cache
+@login_required
+def multibolid(request, pk):
+    """Where people give stars to a multibolid. They can change them or take them back."""
+    row = get_object_or_404(MultiStationEvent.objects.defer('metadata').prefetch_related(
+        Prefetch('events', Event.objects.select_related('station', 'met_file').defer(
+            'metadata', 'station__metadata').order_by('station_id', 'pk')), *rating.PREFETCH), pk=pk)
+    if row.replaced_by_id:
+        return redirect('multibolid', row.replaced_by_id)
+    if request.method == 'POST' and row.status != 'cancelled':
+        stars = request.POST.get('stars', '')
+        if stars == 'none':
+            MultibolidVote.objects.filter(multibolid=row, user=request.user).delete()
+            messages.success(request, 'Your vote was removed.')
+        elif stars in map(str, range(rating.MAX_STARS + 1)):
+            MultibolidVote.objects.update_or_create(multibolid=row, user=request.user, defaults={'stars': int(stars)})
+            messages.success(request, f'Your vote was saved: {stars} of {rating.MAX_STARS} stars.')
+        else:
+            messages.warning(request, 'Choose from 0 to 5 stars.')
+        return redirect('multibolid', row.pk)
+    mine = next((vote.stars for vote in row.votes.all() if vote.user_id == request.user.pk), None)
+    return render(request, 'portal/multibolid.html', {
+        'multibolid': row, 'rating': rating.rating(row), 'mine': mine, 'choices': range(rating.MAX_STARS + 1),
+        'heads': reports.head_stations(row), 'tables': TABLES, 'name': 'multibolids'})
 
 
 @never_cache

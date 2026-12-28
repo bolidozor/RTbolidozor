@@ -1,0 +1,55 @@
+{% extends "portal/base.html" %}
+{% block title %}Rate a multibolid{% endblock %}
+{% block page %}
+<style>
+.recordings { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; padding: 0; list-style: none; }
+.recordings img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--surface); }
+fieldset { margin: 0; padding: 0; border: 0; }
+legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.vote { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.vote label { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid #6d5c8e; border-radius: 8px; cursor: pointer; }
+.vote label:has(:checked) { border-color: var(--yellow); background: var(--surface); }
+.result { font-size: 1.6rem; font-weight: 700; margin: 0; }
+.result span { color: var(--yellow); }
+.buttons { display: flex; flex-wrap: wrap; gap: 12px; }
+</style>
+<h1>Multibolid {{ multibolid.timestamp|date:"Y-m-d H:i:s" }} UTC</h1>
+<p><a href="/multibolid/{{ multibolid.pk }}">Page of the multibolid with the map and measurements</a></p>
+{% if multibolid.status == 'cancelled' %}
+<p class="warning">This multibolid was cancelled after the time calibration, so it is not rated.</p>
+{% else %}
+<div class="columns">
+<section>
+<h2>Your vote</h2>
+<form method="post">{% csrf_token %}
+  <fieldset><legend>How good is this observation of a meteor?</legend>
+  <div class="vote">{% for stars in choices %}<label><input type="radio" name="stars" value="{{ stars }}" required{% if stars == mine %} checked{% endif %}> {{ stars }} ★</label>{% endfor %}</div>
+  </fieldset>
+  <div class="buttons"><button>{% if mine is None %}Vote{% else %}Change my vote{% endif %}</button>
+  {% if mine is not None %}<button class="plain" name="stars" value="none" formnovalidate>Take my vote back</button>{% endif %}</div>
+</form>
+<p class="help">0 is not a meteor, 5 is an excellent observation.</p>
+</section>
+<section>
+<h2>Rating</h2>
+<p class="result">{{ rating.stars|floatformat:1 }} <span aria-hidden="true">★</span> of 5</p>
+<p class="help">{% if rating.votes %}{{ rating.votes }} vote{{ rating.votes|pluralize }}, {{ rating.votes_average|floatformat:1 }} on average, and the automatic rating, which counts as two votes.{% else %}Nobody has voted yet, so this is the automatic rating.{% endif %}</p>
+<table>
+<tbody>
+<tr><td>Number of stations</td><td class="number">{{ rating.parts.stations|floatformat:1 }} of 2</td></tr>
+<tr><td>Verified times</td><td class="number">{{ rating.parts.times|floatformat:1 }} of 0.5</td></tr>
+<tr><td>Match with cameras (GMN)</td><td class="number">{{ rating.parts.cameras|floatformat:1 }} of 1.5</td></tr>
+<tr><td>Head echo{% if heads is None %}, not processed yet{% endif %}</td><td class="number">{{ rating.parts.head|floatformat:1 }} of 1</td></tr>
+<tr><th>Automatic rating</th><td class="number">{{ rating.automatic|floatformat:1 }} of 5</td></tr>
+</tbody></table>
+</section>
+</div>
+{% endif %}
+<h2>Recordings</h2>
+<ul class="recordings">
+{% for event in multibolid.events.all %}<li>
+{% if event.met_file %}<a href="/f.png?{{ event.met_file.link }}"><img src="/f.png?{{ event.met_file.link }}" alt="Recording from {{ event.station_id }}" loading="lazy"></a>{% endif %}
+<div>{{ event.station_id }}{% if event.duration is not None %} <span class="muted">{{ event.duration|floatformat:2 }} s</span>{% endif %}</div>
+</li>{% endfor %}
+</ul>
+{% endblock %}

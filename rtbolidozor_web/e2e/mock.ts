@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { MeteorEvent } from '../src/lib/api'
-import { event, gmnMatch, group, meteorReport, observatory, page as pageOf, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
+import { event, gmnMatch, group, meteorReport, observatory, page as pageOf, rating, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
 
 const NAMES = ['OBSUPICE-R6', 'OBSUPICE-R7', 'SVAKOV-R12', 'ZEBRAK-R4', 'NACHODSKO-R5', 'VALMEZ-R1', 'uFLU-R1']
 const PLACES = [
@@ -34,8 +34,8 @@ const heard: MeteorEvent[] = events.slice(1, 6).map((event, i) => ({
   duration: [5.2, 3.1, 6.4, 4.4, 2.2][i],
 }))
 const groups = [
-  { ...group('11111111-1111-4111-8111-111111111111', heard), gmn: [gmnMatch(heard, { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true }, report: REPORT_URL, doppler_stations: 4 },
-  group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)),
+  { ...group('11111111-1111-4111-8111-111111111111', heard), gmn: [gmnMatch(heard, { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true }, report: REPORT_URL, doppler_stations: 4, rating: rating({ stars: 4.3, automatic: 4, parts: { stations: 2, times: 0, cameras: 1.5, head: 0.5 }, votes: 3, votes_average: 4.5 }) },
+  { ...group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)), rating: rating({ stars: 0.5, automatic: 0.5, parts: { stations: 0, times: 0.5, cameras: 0, head: 0 } }) },
   group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
 ]
 const minute = (time: number, back: number) => new Date(time - back * 60_000).toISOString()

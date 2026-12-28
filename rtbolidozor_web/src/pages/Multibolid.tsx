@@ -7,6 +7,7 @@ import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
+import Stars from './Stars'
 import './Multibolid.css'
 import { GroupStatus, Icon, Notice, PageHead, Segmented } from './ui'
 
@@ -26,6 +27,7 @@ function Group({ group }: { group: MultiStationEvent }) {
           <p className="muted">
             {formatDate(timestamp)} <GroupStatus group={group} />
           </p>
+          <Stars group={group} />
           <GroupCounts group={group} />
         </div>
         <div className="actions">

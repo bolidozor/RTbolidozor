@@ -1,6 +1,9 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from .models import GmnMatch, GmnRecording, GmnTrajectory, Observatory, Station, BolidozorUser, Snapshot, File, MultiStationEvent, Event, TimeStatistics
 from . import gmn, reports
+from .rating import rating
 from .snapshot_times import shown_time
 
 
@@ -133,11 +136,18 @@ class MultiStationEventWithDopplerSerializer(MultiStationEventSerializer):
     doppler_stations = serializers.SerializerMethodField(
         help_text="At how many stations the head echo was measured, null until the report is made")
 
+    rating = serializers.SerializerMethodField(
+        help_text="Stars from 0 to 5: the automatic rating, which counts as two votes, together with votes of people")
+
     class Meta(MultiStationEventSerializer.Meta):
-        fields = MultiStationEventSerializer.Meta.fields + ['doppler_stations']
+        fields = MultiStationEventSerializer.Meta.fields + ['doppler_stations', 'rating']
 
     def get_doppler_stations(self, multibolid) -> int | None:
         return reports.head_stations(multibolid)
+
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_rating(self, multibolid):
+        return rating(multibolid)
 
 
 class MultiStationEventDetailSerializer(MultiStationEventWithDopplerSerializer):
