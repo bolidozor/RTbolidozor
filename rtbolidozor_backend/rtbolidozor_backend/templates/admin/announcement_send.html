@@ -1,0 +1,19 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h2>{{ announcement.subject }}</h2>
+<pre style="white-space: pre-wrap; padding: 12px; border: 1px solid var(--border-color)">{{ announcement.body }}</pre>
+{% if users %}
+<p>{% if announcement.sent_at %}These people have not got it yet{% else %}Recipients{% endif %}: <strong>{{ users|length }}</strong></p>
+<ul>{% for user in users %}<li>{{ user.username }} ({{ user.email }})</li>{% endfor %}</ul>
+{% else %}
+<p>{% if announcement.sent_at %}Everybody has got it.{% else %}None of these stations has a manager who accepts messages.{% endif %}</p>
+{% endif %}
+{% if not configured %}
+<p class="errornote">E-mail is not set up on the server, so nothing can be sent.</p>
+{% elif sending %}
+<p>It is being sent now. If somebody is left, you can send it again 10 minutes after the first attempt.</p>
+{% elif users %}
+<form method="post">{% csrf_token %}<input type="submit" value="Send to {{ users|length }} {{ users|length|pluralize:'person,people' }}"></form>
+{% endif %}
+<p><a href="{% url 'admin:rtbolidozor_backend_announcement_change' announcement.pk %}">Back to editing</a></p>
+{% endblock %}

@@ -21,6 +21,9 @@ AUTOMATIC_STATUSES = ('active', 'inactive', 'offline', 'error', 'pending')
 ACTIVE_LIMIT = timedelta(days=1)
 INACTIVE_LIMIT = timedelta(days=7)
 
+# Stavy, o kterych se pisou upozorneni spravcum
+PROBLEM_STATUSES = ('inactive', 'offline', 'error')
+
 # Stanice je v chybe, kdyz je aspon polovina z poslednich snimku necitelna.
 SAMPLE_SIZE = 60
 MIN_SAMPLE_SIZE = 5

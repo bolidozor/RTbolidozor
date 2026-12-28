@@ -42,6 +42,10 @@ INSTALLED_APPS = [
     'drf_spectacular_sidecar',
     'corsheaders',
     'djoser',
+    'allauth',
+    'allauth.account',
+    'allauth.socialaccount',
+    'allauth.socialaccount.providers.github',
     'channels',
 
     
@@ -102,6 +106,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'allauth.account.middleware.AccountMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -160,6 +165,50 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 AUTH_USER_MODEL = 'rtbolidozor_backend.BolidozorUser'
+
+AUTHENTICATION_BACKENDS = [
+    'django.contrib.auth.backends.ModelBackend',
+    'allauth.account.auth_backends.AuthenticationBackend',
+]
+LOGIN_URL = '/account/'
+LOGIN_REDIRECT_URL = '/account/'
+
+# New people sign in only with GitHub. Passwords remain for the admin and for API tokens.
+# The callback address of the OAuth app is SITE_URL + /account/github/login/callback/
+GITHUB_CLIENT_ID = os.environ.get('GITHUB_CLIENT_ID', '')
+SOCIALACCOUNT_ONLY = True
+SOCIALACCOUNT_QUERY_EMAIL = True
+SOCIALACCOUNT_ADAPTER = 'rtbolidozor_backend.accounts.GitHubAdapter'
+SOCIALACCOUNT_PROVIDERS = {'github': {
+    'SCOPE': ['user:email'],
+    'APPS': [{'client_id': GITHUB_CLIENT_ID, 'secret': os.environ.get('GITHUB_CLIENT_SECRET', '')}],
+}}
+ACCOUNT_EMAIL_VERIFICATION = 'none'
+ACCOUNT_SIGNUP_FIELDS = ['username*', 'email']
+ACCOUNT_DEFAULT_HTTP_PROTOCOL = SITE_URL.partition(':')[0]
+ACCOUNT_LOGOUT_REDIRECT_URL = '/account/'
+
+# Registration through the API is closed, and nobody can make the server send e-mails
+DJOSER = {'PERMISSIONS': {name: ['rest_framework.permissions.IsAdminUser'] for name in (
+    'user_create', 'activation', 'password_reset', 'password_reset_confirm',
+    'username_reset', 'username_reset_confirm')}}
+
+# Without EMAIL_HOST no e-mails are sent or queued
+MAIL_ENABLED = bool(os.environ.get('EMAIL_HOST'))
+MAIL_SECURITY = os.environ.get('EMAIL_SECURITY', 'starttls')      # or ssl, none
+DEFAULT_FROM_EMAIL = os.environ.get('EMAIL_FROM', '')
+MAILERS = {'default': {
+    'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+    'OPTIONS': {
+        'host': os.environ.get('EMAIL_HOST', ''),
+        'port': int(os.environ.get('EMAIL_PORT') or (465 if MAIL_SECURITY == 'ssl' else 587)),
+        'username': os.environ.get('EMAIL_USER', ''),
+        'password': os.environ.get('EMAIL_PASSWORD', ''),
+        'use_tls': MAIL_SECURITY == 'starttls',
+        'use_ssl': MAIL_SECURITY == 'ssl',
+        'timeout': 20,
+    },
+}}
 
 
 # Internationalization

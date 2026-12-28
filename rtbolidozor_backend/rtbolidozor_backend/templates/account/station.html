@@ -1,0 +1,18 @@
+{% extends "account/base.html" %}
+{% block title %}{{ station.pk }}{% endblock %}
+{% block content %}
+<h1>{{ station.pk }}</h1>
+<p>Status: <strong class="{% if station.status == 'active' %}good{% elif problem %}bad{% endif %}">{{ station.get_status_display }}</strong><br>
+Last data: {% if station.last_active.year > 2000 %}{{ station.last_active|date:"Y-m-d H:i" }} UTC{% else %}never{% endif %}<br>
+Observatory: {{ station.observatory.name }}, {{ station.observatory.latitude }}, {{ station.observatory.longitude }}{% if station.observatory.altitude is not None %}, {{ station.observatory.altitude|floatformat }} m{% endif %}</p>
+<p class="help">Other stations can share the observatory, so only an administrator can change its position.</p>
+<h2>Edit</h2>
+<form method="post">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="field">{{ field.label_tag }}{{ field.errors }}{{ field }}
+    {% if field.help_text %}<div class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}</div>
+  {% endfor %}
+  <button>Save</button>
+</form>
+{% endblock %}

@@ -18,6 +18,7 @@ import redis as redis_lib
 from django.db.models import Prefetch, Q
 from . import gmn, multibolids, reports
 from .annual_profile import annual_profile
+from .notifications import check_alerts
 from .models import Snapshot, File, Event, Station, MultiStationEvent
 from .snapshot_times import snapshot_time
 from .station_status import mark_active, update_all_stations
@@ -251,7 +252,10 @@ def updateStationStatus():
             print("updateStationStatus: jiz bezi, preskakuji")
             return "skipped: already running"
         with task_timeout(300, 'updateStationStatus'):
-            return update_all_stations()
+            result = update_all_stations()
+        # Az po casovem limitu, aby neprerusil zapis stavu a zarazeni e-mailu
+        result['alerts'] = check_alerts()
+        return result
 
 
 def calibrate_time():

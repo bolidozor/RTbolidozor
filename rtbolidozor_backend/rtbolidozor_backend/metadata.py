@@ -6,8 +6,18 @@ Hromadne ulohy je pres defer('metadata') ani nenacitaji, ani neprepisuji.
 import json
 
 from django.core.exceptions import ValidationError
+from django.forms import JSONField
+from django.forms.fields import InvalidJSONInput
 
 MAX_BYTES = 16 * 1024
+
+
+class MetadataFormField(JSONField):
+    """JSON odsazeny a s diakritikou, ne s \\u kody."""
+    def prepare_value(self, value):
+        if isinstance(value, InvalidJSONInput):
+            return value
+        return json.dumps(value, ensure_ascii=False, indent=2)
 
 
 def validate_metadata(value):

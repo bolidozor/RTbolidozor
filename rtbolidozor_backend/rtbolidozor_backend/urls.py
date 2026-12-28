@@ -18,10 +18,11 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path, include
+from django.views.generic import RedirectView
 from rest_framework import routers
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
-from . import views
+from . import accounts, views
 
 
 # router = routers.DefaultRouter()
@@ -32,6 +33,13 @@ from . import views
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('event/', views.realtime_event, name="event"),
+
+    path('account/', accounts.home, name='account'),
+    path('account/login/', RedirectView.as_view(url='/account/', query_string=True), name='account_login'),
+    path('account/settings/', accounts.email_settings, name='account_settings'),
+    path('account/station/<str:identifier>/', accounts.station, name='account_station'),
+    path('account/unsubscribe/<str:token>/', accounts.unsubscribe, name='account_unsubscribe'),
+    path('account/', include('allauth.urls')),
 
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),

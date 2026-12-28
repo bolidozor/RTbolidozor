@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}Station managers{% endblock %} – RTbolidozor</title>
+<style>
+:root { color-scheme: dark; --surface: #181122; --line: #33284a; --muted: #b3a9c2; --coral: #ff7a66; --yellow: #fddc9a; --good: #6fd6a3; --bad: #ff8f9c; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #0e0a16; color: #f6f1fa; font: 16px/1.55 system-ui, sans-serif; }
+header, main { max-width: 860px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; border-bottom: 1px solid var(--line); }
+header form { margin-left: auto; }
+.brand { color: inherit; font-weight: 700; text-decoration: none; }
+h1 { font-size: 1.6rem; line-height: 1.2; margin: 16px 0; }
+h2 { font-size: 1.2rem; margin: 32px 0 12px; }
+a { color: var(--coral); }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+.muted, .help { color: var(--muted); }
+.help { font-size: .9rem; }
+.good { color: var(--good); }
+.bad, .errorlist { color: var(--bad); }
+.errorlist { margin: 4px 0; padding: 0; list-style: none; }
+.field { margin: 0 0 20px; }
+.field > label { display: block; font-weight: 600; margin-bottom: 4px; }
+.check { display: flex; gap: 10px; align-items: baseline; margin: 0 0 10px; }
+input[type=text], select, textarea { width: 100%; padding: 10px; font: inherit; color: inherit; background: var(--surface); border: 1px solid #6d5c8e; border-radius: 8px; }
+textarea { font-family: ui-monospace, monospace; font-size: .9rem; }
+button { padding: 10px 18px; min-height: 44px; font: inherit; font-weight: 600; color: #0e0a16; background: var(--yellow); border: 0; border-radius: 8px; cursor: pointer; }
+button.plain { color: inherit; background: none; border: 1px solid #6d5c8e; }
+:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.messages { margin: 16px 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; list-style: none; }
+.messages .error { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">RTbolidozor</a>
+  <a href="{% url 'account' %}">Station managers</a>
+  {% if user.is_authenticated %}
+  {% if user.is_staff %}<a href="{% url 'admin:index' %}">Administration</a>{% endif %}
+  <form method="post" action="{% url 'account_logout' %}">{% csrf_token %}
+    <span class="muted">{{ user.username }}</span> <button class="plain">Sign out</button></form>
+  {% endif %}
+</header>
+<main>
+{% if messages %}<ul class="messages" role="status">{% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

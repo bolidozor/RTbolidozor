@@ -32,7 +32,9 @@ class BolidozorUser(AbstractUser):
     organization = models.CharField(max_length=255, null=True, blank=True)
     website = models.URLField(null=True, blank=True)
     last_active = models.DateTimeField(auto_now=True)
-    
+    station_alerts = models.BooleanField(default=True, help_text="E-mail me when a station I manage stops working, and when it works again")
+    announcements = models.BooleanField(default=True, help_text="E-mail me messages for station managers from the administrators")
+
     def __str__(self):
         return self.username
     
@@ -81,6 +83,9 @@ class Station(models.Model):
     mark_threshold = models.FloatField(default=3.0, help_text="Minimum score of a GPS mark; noisy stations need less")
     write_delay = models.FloatField(default=0.89, help_text="Delay between the end of a snapshot and its DATE, in seconds")
     metadata = MetadataField()
+    managers = models.ManyToManyField(BolidozorUser, blank=True, related_name='managed_stations', help_text="May edit the station and get its alerts. Not shown publicly.")
+    alert_problem = models.BooleanField(null=True, editable=False, help_text="Whether the managers last heard of a problem; empty when the status is set by hand")
+    alerted_at = models.DateTimeField(null=True, editable=False)
 
     def __str__(self):
         return f"Station {self.identifier} - {self.name}"
@@ -92,6 +97,20 @@ class Station(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['identifier', 'observatory'], name='unique_station')
         ]
+
+class Announcement(models.Model):
+    """A message from the administrators to station managers."""
+    subject = models.CharField(max_length=200)
+    body = models.TextField(help_text="Plain text")
+    stations = models.ManyToManyField(Station, blank=True, help_text="Managers of these stations get it; leave empty for the managers of all stations")
+    author = models.ForeignKey(BolidozorUser, on_delete=models.SET_NULL, null=True, editable=False, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, editable=False)
+    delivered_to = models.ManyToManyField(BolidozorUser, editable=False, related_name='+')
+
+    def __str__(self):
+        return self.subject
+
 
 class File(UUIDMixin):
     name = models.CharField(max_length=255, unique=True)

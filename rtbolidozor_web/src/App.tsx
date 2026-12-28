@@ -130,6 +130,7 @@ export default function App() {
           <a href="https://bolidozor.cz">bolidozor.cz</a>
           <a href={DISCORD}>Discord</a>
           <a href="https://github.com/bolidozor">GitHub</a>
+          <a href="/account/">Station managers</a>
         </footer>
       )}
       <Tabs />

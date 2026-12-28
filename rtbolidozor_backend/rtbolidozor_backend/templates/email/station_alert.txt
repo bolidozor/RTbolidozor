@@ -1,0 +1,11 @@
+{% autoescape off %}{% if not problem %}Station {{ station.pk }} is sending valid data again.
+{% elif status == 'error' %}Station {{ station.pk }} is sending data, but its snapshots are missing, empty or damaged.
+{% else %}Station {{ station.pk }} has stopped sending data.
+{% endif %}
+Last valid snapshot: {% if never %}none{% else %}{{ station.last_active|date:"Y-m-d H:i" }} UTC{% endif %}
+Checked: {{ when|date:"Y-m-d H:i" }} UTC
+
+{{ link }}
+{% if problem %}
+If you are working on the station, switch it to maintenance there and the alerts will stop.
+{% endif %}{% endautoescape %}

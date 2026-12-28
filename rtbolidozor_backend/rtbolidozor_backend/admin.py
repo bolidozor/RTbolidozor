@@ -1,24 +1,20 @@
-import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from django.contrib import admin
 from django.contrib import messages
+from django.contrib.auth.admin import UserAdmin
+from django.conf import settings
+from django.core.exceptions import PermissionDenied
 from django.db import models
-from django.forms import JSONField
-from django.forms.fields import InvalidJSONInput
-from .models import Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, GmnMatch, GmnRecording, RecordingTime, TimeStatistics
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import path, reverse
+from django_q.tasks import async_task
+from .metadata import MetadataFormField
+from .models import Announcement, Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, GmnMatch, GmnRecording, RecordingTime, TimeStatistics
 
+from .notifications import announcement_recipients
 from import_export.admin import ExportMixin, ImportExportModelAdmin
 from import_export import resources
-
-
-
-class MetadataFormField(JSONField):
-    """JSON odsazeny a s diakritikou, ne s \\u kody."""
-    def prepare_value(self, value):
-        if isinstance(value, InvalidJSONInput):
-            return value
-        return json.dumps(value, ensure_ascii=False, indent=2)
 
 
 class MetadataAdmin(admin.ModelAdmin):
@@ -101,17 +97,98 @@ class ObservatoryAdmin(ExportMixin, MetadataAdmin):
 @admin.register(Station)
 class StationAdmin(ExportMixin, MetadataAdmin):
     resource_class = StationResource
-    list_display = ('identifier', 'name', 'observatory', 'status', 'last_active')
+    list_display = ('identifier', 'name', 'observatory', 'status', 'last_active', 'managed_by')
     search_help_text = ""
     search_fields = ('identifier', 'name', 'location', 'observatory__name')
     list_filter = ('status', 'observatory')
     ordering = ('identifier',)
-    autocomplete_fields = ('observatory',)
+    autocomplete_fields = ('observatory', 'managers')
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related('managers')
+
+    @admin.display(description='Managers')
+    def managed_by(self, station):
+        return ', '.join(user.username for user in station.managers.all())
 
 
-#admin.site.register(Station)
-#admin.site.register(Observatory)
-admin.site.register(BolidozorUser)
+class ManagedStationInline(admin.TabularInline):
+    model = Station.managers.through
+    extra = 1
+    autocomplete_fields = ('station',)
+    verbose_name = 'managed station'
+    verbose_name_plural = 'managed stations'
+
+
+@admin.register(BolidozorUser)
+class BolidozorUserAdmin(UserAdmin):
+    list_display = ('username', 'email', 'first_name', 'last_name', 'stations', 'is_staff', 'date_joined')
+    ordering = ('-date_joined',)
+    fieldsets = (
+        *UserAdmin.fieldsets,
+        ('E-mails', {'fields': ('station_alerts', 'announcements')}),
+        ('Profile', {'classes': ('collapse',), 'fields': (
+            'phone_number', 'address', 'date_of_birth', 'profile_picture', 'bio', 'organization', 'website')}),
+    )
+    inlines = (ManagedStationInline,)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related('managed_stations')
+
+    def get_inlines(self, request, obj):
+        return self.inlines if obj else ()
+
+    @admin.display(description='Manages')
+    def stations(self, user):
+        return ', '.join(station.pk for station in user.managed_stations.all())
+
+
+@admin.register(Announcement)
+class AnnouncementAdmin(admin.ModelAdmin):
+    """Zprava se nejdriv ulozi, pak se na strance s nahledem odesle."""
+    list_display = ('subject', 'author', 'created_at', 'sent_at', 'delivered')
+    filter_horizontal = ('stations',)
+    readonly_fields = ('sent_at', 'delivered')
+    change_form_template = 'admin/announcement_form.html'
+
+    @admin.display(description='Delivered to')
+    def delivered(self, announcement):
+        return announcement.delivered_to.count() if announcement.pk else 0
+
+    def get_readonly_fields(self, request, obj=None):
+        # Odeslana zprava uz se nemeni, zbyvajici prijemci maji dostat stejnou
+        sent = ('subject', 'body', 'stations') if obj and obj.sent_at else ()
+        return (*sent, *self.readonly_fields)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.author = request.user
+        super().save_model(request, obj, form, change)
+
+    def get_urls(self):
+        return [path('<int:pk>/send/', self.admin_site.admin_view(self.send), name='announcement_send'),
+                *super().get_urls()]
+
+    def response_add(self, request, obj, post_url_continue=None):
+        return redirect('admin:announcement_send', obj.pk)
+
+    def send(self, request, pk):
+        announcement = get_object_or_404(Announcement, pk=pk)
+        if not self.has_change_permission(request, announcement):
+            raise PermissionDenied
+        users = list(announcement_recipients(announcement))
+        now = datetime.now(timezone.utc)
+        # Druhe odeslani soucasne s prvnim by zpravu poslalo dvakrat
+        sending = announcement.sent_at and now - announcement.sent_at < timedelta(minutes=10)
+        if request.method == 'POST' and users and not sending and settings.MAIL_ENABLED:
+            free = Announcement.objects.filter(pk=pk, sent_at=announcement.sent_at).update(sent_at=now)
+            if free:
+                async_task('rtbolidozor_backend.notifications.send_announcement', pk)
+                messages.success(request, f'The message is being sent to {len(users)} people.')
+            return redirect('admin:rtbolidozor_backend_announcement_changelist')
+        return render(request, 'admin/announcement_send.html', {
+            **self.admin_site.each_context(request), 'title': 'Send to station managers', 'opts': self.opts,
+            'announcement': announcement, 'users': users, 'sending': sending, 'configured': bool(settings.MAIL_ENABLED)})
 
 
 @admin.register(Event)

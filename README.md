@@ -18,8 +18,23 @@ curl -X PATCH $URL -H "Authorization: Token $TOKEN" -H "Content-Type: applicatio
 # PUT replaces everything
 ```
 
-Writing needs a user who is allowed to change that kind of record. Registration is open, so a new account can only
-read: give the user the permission (for example "Can change event") in the admin and create a token for it there.
+Writing needs a user who is allowed to change that kind of record: give the user the permission (for example "Can
+change event") in the admin and create a token for it there.
+
+## Station managers
+
+Anybody can sign in with GitHub at `/account/`, but a new account cannot do anything. An administrator assigns stations
+to it in the admin, at the station or at the user; a station can have more managers and a manager more stations.
+
+Managers see the state of their stations, edit the name, location and metadata, and switch a station to maintenance or
+retire it. They get an e-mail when a station stops working and when it works again, at most one in 6 hours for each
+station. Administrators can write to managers under Announcements in the admin. Everyone can turn the e-mails off.
+Managers are not shown on the web or in the API.
+
+Administrators keep their passwords and can connect GitHub to their account at `/account/`. Accounts are never joined
+only because the name or e-mail address is the same.
+
+The GitHub OAuth app needs the callback address `https://rtbolidozor.astro.cz/account/github/login/callback/`.
 
 ## Server
 
@@ -31,6 +46,10 @@ read: give the user the permission (for example "Can change event") in the admin
 | `DJANGO_SECRET_KEY` | required; `python3 -c "import secrets; print(secrets.token_urlsafe(50))"`. A new one signs everybody out. |
 | `DJANGO_DATABASE_NAME`, `DJANGO_DATABASE_USER`, `DJANGO_DATABASE_PASSWORD` | database login |
 | `SITE_URL` | public address, `https://rtbolidozor.astro.cz` unless set |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | OAuth app for signing in; without them nobody new can sign in |
+| `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD` | SMTP server; without `EMAIL_HOST` no e-mails are sent |
+| `EMAIL_SECURITY` | `starttls` (default, port 587), `ssl` (port 465) or `none` |
+| `EMAIL_FROM` | sender, for example `Bolidozor <address>` |
 | `DJANGO_DEBUG` | `1` shows error details in the browser; only for development |
 
 Versions of Python packages are pinned in `rtbolidozor_backend/requirements.txt`. To update them, change

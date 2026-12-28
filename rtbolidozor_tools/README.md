@@ -30,6 +30,8 @@ Každý task je chráněn Redis zámkem — pokud ještě běží předchozí in
 | `pending` | nová stanice; na `active` se přepne sama po prvních platných datech |
 | `maintenance`, `retired`, `replaced` | nastavuje se jen ručně v adminu, automatika je nemění |
 
+Když stanice přestane fungovat (`inactive`, `offline`, `error`) nebo se vrátí, stejný task pošle e-mail jejím správcům.
+
 Rozhoduje čas pozorování z názvu souboru, takže doindexování starých dat stanici neoživí.
 Když není připojené úložiště, stavy se nemění a task skončí chybou.
 

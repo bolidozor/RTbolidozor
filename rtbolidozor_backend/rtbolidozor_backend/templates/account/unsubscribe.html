@@ -1,0 +1,11 @@
+{% extends "account/base.html" %}
+{% block title %}E-mails{% endblock %}
+{% block content %}
+<h1>{% if kind == 'station_alerts' %}Station alerts{% else %}Messages for station managers{% endif %}</h1>
+{% if done %}
+<p>You will not get these e-mails any more. You can turn them on again <a href="{% url 'account' %}">in your account</a>.</p>
+{% else %}
+<p>Do you want to stop getting these e-mails?</p>
+<form method="post">{% csrf_token %}<button>Stop them</button></form>
+{% endif %}
+{% endblock %}
