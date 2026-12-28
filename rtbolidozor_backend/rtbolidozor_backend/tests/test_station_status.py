@@ -1,3 +1,4 @@
+import errno
 import os
 import tempfile
 import time
@@ -106,28 +107,49 @@ class UpdateStationsTest(TestCase):
         self.write('ZEBRAK-R5', NOW - timedelta(minutes=20))
         self.assertEqual(self.status('ZEBRAK-R5'), 'active')
 
+    def write_fits(self, name, when, header_time):
+        path = self.write(name, when)
+        header = fits.Header({'DATE': header_time.strftime('%Y-%m-%dT%H:%M:%S')})
+        fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.zeros((2, 2)), header)]).writeto(path, overwrite=True)
+
+    def index(self, when):
+        pattern = os.path.join(self.root, '*', '*')
+        real_glob = tasks.glob2.glob
+        with mock.patch.object(tasks.glob2, 'glob', lambda p: real_glob(pattern if p == '/storage/*/*' else p)):
+            tasks._file_index(date_from=when, date_to=when)
+
     def test_late_indexing_of_old_data_does_not_revive_station(self):
         station = self.station('OLD-R0', 'offline')
-        for days in (3, 40):
-            when = NOW - timedelta(days=days)
-            path = self.write('OLD-R0', when)
-            header = fits.Header({'DATE': when.strftime('%Y-%m-%dT%H:%M:%S')})
-            fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.zeros((2, 2)), header)]).writeto(path, overwrite=True)
-
-        def index(days):
-            when = NOW - timedelta(days=days)
-            pattern = os.path.join(self.root, '*', '*')
-            real_glob = tasks.glob2.glob
-            with mock.patch.object(tasks.glob2, 'glob', lambda p: real_glob(pattern if p == '/storage/*/*' else p)):
-                tasks._file_index(date_from=when, date_to=when)
-
-        index(40)
-        self.assertEqual(self.status('OLD-R0'), 'offline')
-        index(3)
-        self.assertEqual(self.status('OLD-R0'), 'inactive')
-        index(40)
+        newer, older = NOW - timedelta(days=20), NOW - timedelta(days=40)
+        for when in (newer, older):
+            self.write_fits('OLD-R0', when, when)
+        for when in (older, newer, older):
+            self.index(when)
+            self.assertEqual(self.status('OLD-R0'), 'offline')
         station.refresh_from_db()
-        self.assertEqual(station.last_active, (NOW - timedelta(days=3)).replace(microsecond=0))
+        self.assertEqual(station.last_active, newer.replace(microsecond=0))
+
+    def test_wrong_header_date_does_not_revive_station(self):
+        station = self.station('HEADER-R0', 'offline')
+        when = NOW - timedelta(days=40)
+        self.write_fits('HEADER-R0', when, NOW)
+        self.index(when)
+        self.assertEqual(self.status('HEADER-R0'), 'offline')
+        station.refresh_from_db()
+        self.assertEqual(station.last_active, when.replace(microsecond=0))
+
+    def test_unindexed_snapshot_from_last_week_is_found(self):
+        self.station('GAP-R0', 'offline')
+        self.write('GAP-R0', NOW - timedelta(days=2))
+        self.write('GAP-R0', NOW - timedelta(days=1, hours=1), size=0)
+        self.assertEqual(self.status('GAP-R0'), 'inactive')
+
+    def test_uploads_in_progress_do_not_fill_the_sample(self):
+        self.station('UPLOAD-R0', 'pending')
+        for i in range(1, 61):
+            self.write('UPLOAD-R0', NOW - timedelta(minutes=i), size=0, mtime_age=5)
+        self.write('UPLOAD-R0', NOW - timedelta(minutes=61))
+        self.assertEqual(self.status('UPLOAD-R0'), 'active')
 
     def test_snapshot_without_time_or_from_future_is_ignored(self):
         station = self.station('CLOCK-R0')
@@ -146,7 +168,16 @@ class UpdateStationsTest(TestCase):
     def test_unreadable_day_keeps_status(self):
         self.station('NACHODSKO-R5')
         self.write('NACHODSKO-R5', NOW - timedelta(minutes=1))
-        with mock.patch('rtbolidozor_backend.station_status._snapshot_files', side_effect=OSError('stale handle')):
+        day_part = os.path.join('NACHODSKO-R5', 'snapshots', '')
+
+        def broken(real):
+            def call(path='.', *args, **kwargs):
+                if day_part in str(path):
+                    raise OSError(errno.ESTALE, 'stale handle')
+                return real(path, *args, **kwargs)
+            return call
+
+        with mock.patch('os.scandir', broken(os.scandir)), mock.patch('os.stat', broken(os.stat)):
             result = update_all_stations(self.root)
         self.assertIn('NACHODSKO-R5', result['errors'])
         self.assertEqual(Station.objects.get(pk='NACHODSKO-R5').status, 'active')
