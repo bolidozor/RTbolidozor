@@ -41,3 +41,5 @@ class BackfillTest(TestCase):
         self.assertEqual(backfill_params(), 'backfill_params: updated=3, nofile=0, notfound=1')
         durations = [Event.objects.get(pk=event.pk).duration for _, event in events.values()]
         self.assertEqual(durations, [1.5, 2.5, None, 3.5])
+        noises = [Event.objects.get(pk=event.pk).noise for _, event in events.values()]
+        self.assertEqual(noises, [1.0, 1.0, None, 1.0])

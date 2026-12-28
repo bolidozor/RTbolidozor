@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { event, gmnMatch, stats, station } from '../test/data'
 import {
   annualChart,
+  backgroundChart,
   dailyChart,
   dopplerChart,
   durationChart,
@@ -74,6 +75,17 @@ it('orders stations by the number of events', () => {
   const chart = stationsChart(stats)
   expect(categories(chart)).toEqual(['BBB-R1', 'AAA-R1'])
   expect(first(chart).data).toEqual([9, 5])
+})
+
+it('shows the mean background noise of the chosen station, with gaps', () => {
+  const chart = backgroundChart(stats, { ...selection, station: 'AAA-R1' })
+  expect(categories(chart)).toEqual(stats.background!.dates)
+  expect(first(chart).data).toEqual(stats.background!.by_station['AAA-R1'])
+  expect(first(backgroundChart(stats, selection)).data).toEqual(stats.background!.total)
+})
+
+it('has no background with statistics from an older backend', () => {
+  expect(first(backgroundChart({ ...stats, background: undefined }, selection)).data).toEqual([])
 })
 
 it('draws durations on a logarithmic axis', () => {

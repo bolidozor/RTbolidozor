@@ -58,3 +58,24 @@ class GenerateStatisticsTest(TestCase):
         profile = CachedStats.objects.get(key='main').data['annual_profile']
         self.assertEqual(profile['station_days'], 2)  # today is not over yet
         self.assertEqual((profile['monthly_index'][4], profile['monthly_index'][7]), (.5, 1.5))
+
+    def test_background_noise_of_the_stations(self):
+        observatory = Observatory.objects.create(identifier='TEST', name='Test', location='', latitude=50, longitude=15)
+        station = Station.objects.create(identifier='TEST-R1', name='Test', location='', observatory=observatory)
+        other = Station.objects.create(identifier='TEST-R2', name='Other', location='', observatory=observatory)
+        day = datetime.now(timezone.utc) - timedelta(days=3)
+        Event.objects.bulk_create([
+            Event(station=station, obs_start_time=day + timedelta(seconds=i), noise=noise)
+            for i, noise in enumerate((1.0, 3.0))
+        ] + [
+            Event(station=other, obs_start_time=day + timedelta(minutes=1), noise=10.0),
+            Event(station=station, obs_start_time=day + timedelta(days=1)),      # a detection without a noise value
+        ])
+
+        _generate_statistics()  # without the lock, which needs redis
+        background = CachedStats.objects.get(key='main').data['background']
+        first = background['dates'].index(day.strftime('%Y-%m-%d'))
+        self.assertEqual(background['by_station']['TEST-R1'][first], 2.0)
+        self.assertIsNone(background['by_station']['TEST-R1'][first + 1])
+        self.assertEqual(background['by_station']['TEST-R2'][first], 10.0)
+        self.assertEqual(background['total'][first], 4.667)      # mean of 1, 3 and 10

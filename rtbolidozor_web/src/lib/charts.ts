@@ -103,6 +103,27 @@ export function stationsChart(stats: Stats): Chart {
   return barChart('stations', 'Events', top.map((s) => s.station), top.map((s) => s.count), SERIES, '60%')
 }
 
+/**
+ * Mean noise of the detections per day. Interference that switches on or off
+ * shows as a step here; a day without a detection with a noise value stays empty.
+ */
+export function backgroundChart({ background }: Stats, { station }: Selection): Chart {
+  const values = station === 'all' ? background?.total : background?.by_station[station]
+  return {
+    series: [{ name: station === 'all' ? 'All stations' : station, data: values ?? [] }],
+    options: {
+      ...DARK,
+      chart: { ...DARK.chart, id: 'background', type: 'line', zoom: { enabled: false } },
+      stroke: { width: 2, curve: 'straight' },
+      markers: { size: 0 },
+      colors: [SECOND_SERIES],
+      xaxis: { ...X_AXIS, categories: background?.dates ?? [], tickAmount: 12 },
+      yaxis: { min: 0, labels: { style: LABELS, formatter: (value) => value.toFixed(2) } },
+      tooltip: { theme: 'dark' },
+    },
+  }
+}
+
 export function durationChart(stats: Stats): Chart {
   const { labels, counts } = stats.duration_hist
   const chart = barChart('duration', 'Count', labels, counts, SERIES, '90%')
