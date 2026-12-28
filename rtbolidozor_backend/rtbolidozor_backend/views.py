@@ -1,14 +1,16 @@
+import csv
+
 from django.shortcuts import render
 
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 
-from .models import Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
-from .serializers import ObservatorySerializer, StationSerializer, SnapshotSerializer, MultiStationEventSerializer, EventSerializer, TimeStatisticsSerializer
+from .models import GmnMatch, GmnRecording, Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
+from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, SnapshotSerializer, MultiStationEventSerializer, EventSerializer, TimeStatisticsSerializer
 from .snapshot_times import snapshots_between
 from rest_framework import generics
-from django.db.models import F, ExpressionWrapper, DurationField
+from django.db.models import Exists, OuterRef, Prefetch
 
 from django.utils import timezone
 from datetime import timedelta
@@ -113,6 +115,13 @@ class CustomPagination(PageNumberPagination):
     max_page_size = 100  # Maximální povolený počet položek na stránku
 
 
+def shown_matches():
+    """Shody s GMN pro web; kandidati jsou jen v administraci."""
+    return GmnMatch.objects.exclude(grade='candidate').select_related('trajectory').prefetch_related(
+        Prefetch('recordings', queryset=GmnRecording.objects.select_related(
+            'match__trajectory', 'event__station__observatory').order_by('event__station_id'))).order_by('-trajectory__time')
+
+
 class MultiStationEventViewSet(APIView):
     """
     API endpoint that allows MultiStationEvents to be viewed.
@@ -126,7 +135,8 @@ class MultiStationEventViewSet(APIView):
         paginator.page_size = int(request.query_params.get('page_size', 10))
 
         events = MultiStationEvent.objects.prefetch_related(
-            'events__station', 'events__met_file', 'events__raw_file').order_by('-timestamp')
+            'events__station', 'events__met_file', 'events__raw_file', Prefetch(
+                'gmn_matches', queryset=shown_matches(), to_attr='shown_gmn_matches')).order_by('-timestamp')
         from_param = request.query_params.get('from')
         to_param   = request.query_params.get('to')
         id_param   = request.query_params.get('id')
@@ -134,6 +144,9 @@ class MultiStationEventViewSet(APIView):
             events = events.filter(timestamp__gte=from_param)
         if to_param:
             events = events.filter(timestamp__lte=to_param)
+        if request.query_params.get('gmn'):
+            events = events.filter(Exists(GmnMatch.objects.filter(
+                multibolid=OuterRef('pk')).exclude(grade='candidate')))
         if id_param:
             # Stara adresa vede na multibolid, se kterym se spojila; zruseny se vraci se svym stavem
             events = events.filter(id=self.current_id(id_param))
@@ -206,6 +219,64 @@ class TimeStatisticsList(APIView):
             return None
         parsed = timezone.datetime.fromisoformat(value.replace('Z', '+00:00'))
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+class GmnMatchList(APIView):
+    """
+    Meteors heard by our stations and seen by the Global Meteor Network, newest first.
+
+    Filters: `from`, `to`, `shower`, `grade`. Trajectories: Global Meteor Network, CC BY 4.0.
+    """
+    def get(self, request):
+        try:
+            matches = self.matches(request.query_params)
+        except ValueError:
+            return Response({"error": "Invalid time format"}, status=400)
+        paginator = CustomPagination()
+        page = paginator.paginate_queryset(matches, request)
+        return paginator.get_paginated_response(GmnMatchSerializer(page, many=True).data)
+
+    @staticmethod
+    def matches(params):
+        matches = shown_matches()
+        for name, lookup in (('from', 'trajectory__time__gte'), ('to', 'trajectory__time__lte')):
+            when = TimeStatisticsList.parse(params.get(name))
+            if when:
+                matches = matches.filter(**{lookup: when})
+        if params.get('shower'):
+            matches = matches.filter(trajectory__shower=params['shower'])
+        if params.get('grade'):
+            matches = matches.filter(grade=params['grade'])
+        return matches
+
+
+def gmn_matches_csv(request):
+    """Totez jako GmnMatchList v CSV, jeden radek na nahravku."""
+    try:
+        matches = GmnMatchList.matches(request.GET)
+    except ValueError:
+        return HttpResponse('Invalid time format', status=400)
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = 'attachment; filename="bolidozor-gmn.csv"'
+    response.write('# Trajectories: Global Meteor Network (globalmeteornetwork.org), CC BY 4.0\n')
+    writer = csv.writer(response)
+    writer.writerow([
+        'gmn_id', 'gmn_time_utc', 'shower', 'initial_speed_km_s', 'magnitude', 'cameras', 'begin_height_km',
+        'end_height_km', 'grade', 'stations', 'outside_optical', 'multibolid', 'station', 'recording',
+        'recording_start_utc', 'reflection_time_utc', 'reflection_height_km', 'distance_from_begin_km',
+        'azimuth_from_graves', 'elevation_from_graves', 'speed_ratio', 'time_shift_s'])
+    for match in matches.prefetch_related('recordings__event__met_file'):
+        t = match.trajectory
+        for r in match.recordings.all():
+            writer.writerow([
+                t.identifier, t.time.isoformat(), t.shower, t.initial_speed, t.magnitude, t.cameras, t.begin_height,
+                t.end_height, match.grade, match.stations, match.outside_optical, match.multibolid_id or '',
+                r.event.station_id, r.event.met_file.name if r.event.met_file else '',
+                r.event.corrected_start_time.isoformat() if r.event.corrected_start_time else '',
+                r.reflection_time.isoformat(), round(r.height, 2), round(r.distance, 2), round(r.azimuth, 1),
+                round(r.elevation, 1), '' if r.speed_ratio is None else round(r.speed_ratio, 2),
+                '' if r.time_shift is None else round(r.time_shift, 2)])
+    return response
 
 
 class StatsView(APIView):

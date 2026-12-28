@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { event, group, observatory, page, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
+import { event, gmnMatch, group, observatory, page, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
 import { mockApi, renderApp } from '../test/render'
 
 // jsdom cannot draw SVG charts; the chart data has its own tests.
@@ -161,6 +161,22 @@ describe('state of a multi-station event', () => {
     renderApp('/multibolid')
     expect(await screen.findByText('preliminary')).toBeInTheDocument()
     expect(screen.getByRole('table', { hidden: true })).toHaveTextContent('10:15:00.123GPS')
+  })
+
+  it('shows the path seen by cameras and filters by it', async () => {
+    const match = gmnMatch([calibrated, { ...event(2, '2026-12-27T10:15:09Z'), station: station('BBB-R1') }], { optical_lead: 0.12 })
+    const requests = mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), gmn: [match] }]) })
+    renderApp('/multibolid')
+    const path = await screen.findByRole('region', { name: 'Path seen by cameras' })
+    expect(path).toHaveTextContent('speed confirmed')
+    expect(path).toHaveTextContent('PER')
+    expect(path).toHaveTextContent('0.12 s before the part')
+    expect(path).toHaveTextContent('CC BY 4.0')
+    expect(path).toHaveTextContent('101 %')
+    expect(path).toHaveTextContent('not measurable')
+    await userEvent.click(screen.getByRole('button', { name: 'Seen by cameras' }))
+    await waitFor(() => expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=1&gmn=1'))
+    expect(screen.getByRole('link', { name: 'Download CSV' })).toHaveAttribute('href', '/api/v1/gmnMatch.csv')
   })
 
   it('explains a cancelled group', async () => {

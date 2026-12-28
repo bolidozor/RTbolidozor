@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { stats } from '../test/data'
+import { event, gmnMatch, stats, station } from '../test/data'
 import {
   annualChart,
   dailyChart,
+  dopplerChart,
   durationChart,
   hourlyChart,
   monthAt,
@@ -73,4 +74,16 @@ it('orders stations by the number of events', () => {
 
 it('draws durations on a logarithmic axis', () => {
   expect(durationChart(stats).options.yaxis).toMatchObject({ logarithmic: true })
+})
+
+it('draws the Doppler shift dashed where the cameras saw nothing', () => {
+  const match = gmnMatch([event(1, '2026-12-27T10:15:00Z'), { ...event(2, '2026-12-27T10:15:00Z'), station: station('BBB-R1') }])
+  const { series, options } = dopplerChart(match)
+  const lines = series as { name: string; color: string; data: { x: number; y: number | null }[] }[]
+  expect(lines.map((line) => line.name)).toEqual(['AAA-R1', 'BBB-R1', 'AAA-R1, not seen by cameras', 'BBB-R1, not seen by cameras'])
+  expect(options.stroke?.dashArray).toEqual([0, 0, 5, 5])
+  expect(lines[2].color).toBe(lines[0].color)
+  // Every point is drawn, and the reflection is where the shift is zero
+  lines[0].data.forEach((point, i) => expect(point.y ?? lines[2].data[i].y).not.toBeNull())
+  expect(lines[0].data.find((point) => Math.abs(point.y ?? 1) === 0)?.x).toBe(0.4)
 })

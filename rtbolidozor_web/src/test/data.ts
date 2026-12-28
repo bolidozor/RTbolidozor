@@ -1,6 +1,7 @@
 import type {
   DataFile,
   MeteorEvent,
+  GmnMatch,
   MultiStationEvent,
   Observatory,
   Snapshot,
@@ -48,6 +49,28 @@ export function event(id: number, time: string, at = station('AAA-R1')): MeteorE
 
 export function group(id: string, events: MeteorEvent[]): MultiStationEvent {
   return { id, timestamp: events[0].obs_start_time, status: 'precise', events }
+}
+
+export function gmnMatch(events: MeteorEvent[], more: Partial<GmnMatch> = {}): GmnMatch {
+  const start = Date.parse(events[0].obs_start_time)
+  return {
+    trajectory: {
+      identifier: '20261227101500_AbCdE', time: new Date(start).toISOString(), begin_height: 118.2, end_height: 90,
+      initial_speed: 60.51, length: 76.5, shower: 'PER', magnitude: -2.72, cameras: 5,
+    },
+    grade: 'confirmed', stations: events.length, speed_ratio: 1.01, time_shift: 0.045, outside_optical: false,
+    optical_lead: null,
+    recordings: events.map((event, i) => ({
+      event: event.id, station: event.station.identifier, height: 100 - i,
+      reflection_time: new Date(start + 400 + 250 * i).toISOString(), head_measured: i === 0,
+      speed_ratio: i ? null : 1.01, time_shift: i ? null : 0.045,
+      curve: Array.from({ length: 41 }, (_, k) => {
+        const seconds = (k - 20) / 20
+        return [seconds, Math.round(-2600 * Math.tanh(seconds / 1.2)), seconds + 0.4 + 0.25 * i >= 0]
+      }),
+    })),
+    ...more,
+  }
 }
 
 export function page<T>(results: T[], more: Partial<{ count: number; next: string }> = {}) {

@@ -19,7 +19,7 @@ ROW_MS = 16384 / 96     # jeden radek FFT, kdyz ho hlavicka neuvadi
 
 # Drive se misto delky ukladala tato konstanta a jako zacatek cas zapisu
 OLD_DURATION = 60000
-USUAL_DURATION = 351 * ROW_MS / 1000    # [s] minutovy snimek
+USUAL_DURATION = 352 * ROW_MS / 1000    # [s] minutovy snimek
 DATE_MIDDLE = 0.5                       # [s] DATE je useknute na cele sekundy
 MAX_DISTANCE_MS = 3 * 3600 * 1000       # chod hodin vzorku za tu dobu udela nejvys asi 0,1 s
 PROGRESS_KEY = 'snapshot_time_fix'
@@ -46,14 +46,15 @@ def _calibrated_start(station, when):
         return None
     start_ms = to_ms(when)
     known = RecordingTime.objects.filter(
-        station=station, source__in=('gps', 'gps_interp', 'ntp'), correction__isnull=False)
+        station=station, source__in=('gps', 'gps_interp', 'ntp'), correction__isnull=False,
+    ).values_list('start_ms', 'correction')
     near = [known.filter(start_ms__range=(start_ms - MAX_DISTANCE_MS, start_ms)).order_by('-start_ms').first(),
             known.filter(start_ms__range=(start_ms, start_ms + MAX_DISTANCE_MS)).order_by('start_ms').first()]
-    near = [r for r in near if r and abs(grid_residual(start_ms, r.start_ms)) <= GRID_TOLERANCE_MS]
+    near = [r for r in near if r and abs(grid_residual(start_ms, r[0])) <= GRID_TOLERANCE_MS]
     if not near:
         return None
-    nearest = min(near, key=lambda r: abs(r.start_ms - start_ms))
-    return when + timedelta(seconds=nearest.correction)
+    _, correction = min(near, key=lambda r: abs(r[0] - start_ms))
+    return when + timedelta(seconds=correction)
 
 
 def shown_time(snapshot):

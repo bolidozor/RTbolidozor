@@ -68,5 +68,16 @@ class RtbolidozorBackendConfig(AppConfig):
                 )
                 print("Scheduled: check_time_calibration (kazdou noc, vcerejsi den)")
 
+            if not Schedule.objects.filter(func='rtbolidozor_backend.tasks.match_gmn').exists():
+                Schedule.objects.create(
+                    func='rtbolidozor_backend.tasks.match_gmn',
+                    kwargs='{"q_options": {"timeout": 3500}}',
+                    schedule_type=Schedule.MINUTES,
+                    minutes=360,
+                    next_run=now + timedelta(hours=1),
+                    repeats=-1,
+                )
+                print("Scheduled: match_gmn (kazdych 6 hodin, poslednich 7 noci)")
+
         except Exception as e:
             print(f"Chyba pri registraci scheduled tasku: {e}")

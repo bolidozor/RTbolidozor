@@ -50,6 +50,8 @@ urlpatterns = [
     path('api/v1/events/', views.EventListView.as_view()),
     path('api/v1/fits/', views.fits_proxy),
     path('api/v1/timeStatistics/', views.TimeStatisticsList.as_view()),
+    path('api/v1/gmnMatch/', views.GmnMatchList.as_view()),
+    path('api/v1/gmnMatch.csv', views.gmn_matches_csv),
     path('api/v1/stats/', views.StatsView.as_view()),
 
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT) + static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

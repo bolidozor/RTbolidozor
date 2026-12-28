@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from django.contrib import admin
 from django.contrib import messages
-from .models import Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, RecordingTime, TimeStatistics
+from .models import Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, GmnMatch, GmnRecording, RecordingTime, TimeStatistics
 
 from import_export.admin import ExportMixin, ImportExportModelAdmin
 from import_export import resources
@@ -105,6 +105,28 @@ class MultiStationEventAdmin(admin.ModelAdmin):
     list_filter = ('status',)
     ordering = ('-timestamp',)
     raw_id_fields = ('events', 'replaced_by')
+
+
+class GmnRecordingInline(admin.TabularInline):
+    model = GmnRecording
+    extra = 0
+    raw_id_fields = ('event',)
+
+
+@admin.register(GmnMatch)
+class GmnMatchAdmin(admin.ModelAdmin):
+    list_display = ('trajectory', 'time', 'shower', 'grade', 'stations', 'speed_ratio', 'time_shift', 'outside_optical')
+    list_filter = ('grade', 'stations', 'outside_optical')
+    list_select_related = ('trajectory',)
+    ordering = ('-trajectory__time',)
+    raw_id_fields = ('trajectory', 'multibolid')
+    inlines = (GmnRecordingInline,)
+
+    def time(self, obj):
+        return obj.trajectory.time
+
+    def shower(self, obj):
+        return obj.trajectory.shower
 
 
 @admin.register(TimeStatistics)

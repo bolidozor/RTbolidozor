@@ -42,6 +42,45 @@ export interface MultiStationEvent {
   timestamp: string
   status: 'preliminary' | 'precise' | 'cancelled'
   events: MeteorEvent[]
+  gmn?: GmnMatch[]
+}
+
+/** Path of a meteor from the Global Meteor Network. Heights in km, speeds in km/s. */
+export interface GmnTrajectory {
+  identifier: string
+  time: string
+  begin_height: number
+  end_height: number
+  initial_speed: number
+  length: number
+  /** IAU code, empty for a sporadic meteor. */
+  shower: string
+  magnitude: number | null
+  cameras: number
+}
+
+export interface GmnRecording {
+  event: number
+  station: string
+  reflection_time: string
+  height: number
+  head_measured: boolean
+  speed_ratio: number | null
+  time_shift: number | null
+  /** Expected Doppler shift of the head: seconds from the reflection, Hz, seen by the cameras. */
+  curve: [seconds: number, hertz: number, optical: boolean][]
+}
+
+export interface GmnMatch {
+  trajectory: GmnTrajectory
+  grade: 'confirmed' | 'probable'
+  stations: number
+  /** Speed of the head echo divided by the speed from the cameras. */
+  speed_ratio: number | null
+  time_shift: number | null
+  outside_optical: boolean
+  optical_lead: number | null
+  recordings: GmnRecording[]
 }
 
 export interface Snapshot {
