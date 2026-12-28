@@ -33,6 +33,7 @@ ROW_SECONDS = ROW_SAMPLES / SAMPLE_RATE
 GRID_MS = ROW_SECONDS * 1000
 GRID_TOLERANCE_MS = 1.2                         # nazvy souboru jsou zaokrouhlene na ms
 RESTART_JUMP = 1.6                              # DATE ma rozliseni 1 s, mensi skok z nej neni poznat
+SAME_GRID_JUMP = 1.2                            # totez pro mediany, kdyz se mrizka FFT neposunula
 
 MARK_PERIOD = 10
 WIDE = 38400                                    # +-0,4 s, hledani podle NTP
@@ -207,6 +208,17 @@ def _split_by_grid(readings):
     return np.split(readings, cuts)
 
 
+def _is_restart(readings, offsets, i):
+    """Je skok pred ctenim i restart, nebo se jen jeden snimek zapsal pozde?
+
+    Restart skoro vzdy posune mrizku FFT. Kdyz se neposunula, musi se casy lisit
+    trvale; median peti cteni se kvuli rozliseni DATE zmeni nejvys o 1 s.
+    """
+    if abs(grid_residual(readings[i, 0], readings[i - 1, 0])) > GRID_TOLERANCE_MS:
+        return True
+    return abs(np.median(offsets[i:i + 5]) - np.median(offsets[max(0, i - 5):i])) > SAME_GRID_JUMP
+
+
 def split_segments(readings, write_delay):
     """Rozdeli cteni [start_ms, radky, cas zapisu] na useky mezi restarty."""
     readings = np.array(sorted(readings), float).reshape(-1, 3)
@@ -218,7 +230,7 @@ def split_segments(readings, write_delay):
     medians = np.median(np.lib.stride_tricks.sliding_window_view(padded, 5), axis=1)
     good = abs(offsets - medians) <= RESTART_JUMP
     readings, offsets = readings[good], offsets[good]
-    jumps = np.where(abs(np.diff(offsets)) > RESTART_JUMP)[0] + 1
+    jumps = [i for i in np.where(abs(np.diff(offsets)) > RESTART_JUMP)[0] + 1 if _is_restart(readings, offsets, i)]
     return [part for group in np.split(readings, jumps) for part in _split_by_grid(group)
             if len(part) >= MIN_READINGS]
 

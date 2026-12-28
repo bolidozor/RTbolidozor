@@ -1,4 +1,5 @@
 """Umele zaznamy se znamou chybou hodin: spoctena oprava se porovna se skutecnosti."""
+import glob
 import os
 import tempfile
 import time
@@ -183,6 +184,43 @@ class CalibrationTest(TestCase):
                     self.assertEqual(len(errors), len(fake.truth))
                     self.assertLess(abs(errors).max(), 50e-6)
 
+    def test_late_written_snapshot_is_not_a_restart(self):
+        fake = self.fake()
+        fake.snapshots(T0, self.hour(1))
+        tc.sync_readings(self.station, [fake.dir], T0, self.hour(1))
+        readings = np.array(sorted(ClockReading.objects.values_list('start_ms', 'rows', 'written')), float)
+        for late in (1, 2):
+            for i in range(len(readings)):
+                changed = readings.copy()
+                changed[i, 2] += late
+                self.assertEqual(len(tc.split_segments(changed.tolist(), .89)), 1, (late, i))
+        # Skutecny skok se pozna, i kdyz mrizka FFT nahodou navazuje
+        moved = readings.copy()
+        moved[30:, 2] += 3
+        self.assertEqual([len(s) for s in tc.split_segments(moved.tolist(), .89)], [30, len(readings) - 30])
+
+    def test_snapshot_start_from_calibrated_clock(self):
+        fake = self.fake()
+        fake.snapshots(T0, self.hour(1))
+        fake.recordings(T0, self.hour(1))
+        paths = sorted(glob.glob(os.path.join(fake.dir, 'snapshots/*/*/*/*/*.fits')))
+        by_date, by_clock = [], []
+        for errors in (by_date, by_clock):
+            for i, path in enumerate(paths):
+                rows, written = tc._read_snapshot_header(path)
+                header = {'NAXIS2': rows, 'DATE': tc.to_datetime(written).strftime('%Y-%m-%dT%H:%M:%S')}
+                start, _ = snapshot_time(header, self.station, os.path.basename(path))
+                first = int(np.ceil((T0.timestamp() - fake.utc0) / ROW))
+                errors.append(start.timestamp() - fake.utc(first + i * SNAPSHOT_ROWS))
+            tc.calibrate_hour(self.root, now=self.hour(1, 30))
+        self.assertLess(np.abs(by_date).max(), .52)
+        self.assertLess(abs(np.median(by_date)), .1)
+        self.assertLess(np.abs(by_clock).max(), .005)
+        # Po restartu se oprava z predchoziho behu nepouzije
+        header['DATE'] = '2026-08-12T20:30:00'
+        start, _ = snapshot_time(header, self.station, f'20260812202905000_{NAME}_snap.fits')
+        self.assertEqual(start, snapshot_time(header, self.station)[0])
+
     def test_marks_off_utc_leave_time_from_ntp(self):
         fake = self.fake(mark_phase=5.1)
         fake.snapshots(T0, self.hour(2))
@@ -285,9 +323,11 @@ class SnapshotTimeTest(TestCase):
     HEADER = {'DATE': '2026-12-27T10:01:01', 'NAXIS2': 351, 'CDELT2': 1000 * ROW}
 
     def test_start_is_before_write_time(self):
-        start, duration = snapshot_time(self.HEADER, .89)
+        start, duration = snapshot_time(self.HEADER, Station(write_delay=.89))
         self.assertAlmostEqual(duration, 59.904, places=3)
-        self.assertEqual(start.replace(microsecond=0), datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc))
+        # Zapis mohl skoncit kdykoli mezi 10:01:01 a 10:01:02
+        self.assertAlmostEqual(start.timestamp(), datetime(2026, 12, 27, 10, 1, 1, 500000, tzinfo=timezone.utc).timestamp()
+                               - 59.904 - .89, places=3)
 
     def test_old_snapshots_are_fixed_once(self):
         observatory = Observatory.objects.create(identifier='OBS', name='OBS', location='', latitude=0, longitude=0)
@@ -321,7 +361,7 @@ class SnapshotTimeTest(TestCase):
                 self.assertEqual((progress['fixed'], progress['failed'], progress['done']), (2, 1, True))
         for snapshot in snapshots:
             snapshot.refresh_from_db()
-        self.assertEqual(snapshots[0].timestamp, snapshot_time(self.HEADER, .89)[0])
+        self.assertEqual(snapshots[0].timestamp, snapshot_time(self.HEADER, station)[0])
         self.assertEqual(snapshots[2].timestamp, written)
 
     def test_old_and_fixed_snapshots_line_up(self):
@@ -332,7 +372,7 @@ class SnapshotTimeTest(TestCase):
             for minute in range(-10, 11):
                 when = start + timedelta(minutes=minute)
                 if not fixed:
-                    when += timedelta(seconds=59.904 + station.write_delay)
+                    when += timedelta(seconds=59.904 + station.write_delay - .5)
                 Snapshot.objects.create(
                     snap_file=File.objects.create(name=f'{name}{minute}', file_path=f'/{name}{minute}'),
                     station=station, timestamp=when, duration=59.904 if fixed else OLD_DURATION)
