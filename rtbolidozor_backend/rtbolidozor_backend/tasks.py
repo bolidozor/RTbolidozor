@@ -14,6 +14,7 @@ import pandas as pd
 import redis as redis_lib
 from django.db.models import Q
 from .models import Snapshot, File, Event, Station, MultiStationEvent
+from .station_status import mark_active, update_all_stations
 from astropy.io import fits
 
 _redis = redis_lib.Redis(host='redis', port=6379, db=0)
@@ -101,6 +102,7 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
 
                 new_ofiles = []
                 new_osnaps = []
+                newest_snapshot = None
                 # Serazeno, aby se _met.fits zpracovaly drive nez meta.csv, ktere na ne odkazuje
                 for file in sorted(glob2.iglob(search_path)):
                     try:
@@ -130,6 +132,8 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                 osnap.timestamp = datetime.strptime(d, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)                            
                                 
                                 osnap.save()
+                                if newest_snapshot is None or osnap.timestamp > newest_snapshot:
+                                    newest_snapshot = osnap.timestamp
 
                                 ofile.indexed = True
                                 ofile.save()
@@ -209,7 +213,8 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                     except Exception as e:
                         print("Error: ", e)
                         pass
-        
+
+                mark_active(ostat.identifier, newest_snapshot)
 
     print("Task1 done: ", datetime.now() - start)
 
@@ -220,53 +225,12 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
 
 
 def updateStationStatus():
-    with task_timeout(300, 'updateStationStatus'):
-        return _updateStationStatus()
-
-
-def _updateStationStatus():
-    start = datetime.now()
-    metadata = {}
-    for station in Station.objects.all():
-        try:
-            print("Station: ", station)
-            metadata[station.identifier] = {
-                'status_old': station.status,
-            }
-
-            last_event = station.events.order_by('-obs_start_time').first()
-            last_snapshot = station.snapshot.order_by('-timestamp').first()
-
-            metadata[station.identifier]['last_event'] = last_event
-            metadata[station.identifier]['last_event_time'] = last_event.obs_start_time if last_event else None
-            metadata[station.identifier]['last_snapshot'] = last_snapshot
-            metadata[station.identifier]['last_snapshot_time'] = last_snapshot.timestamp if last_snapshot else None
-
-            if station.status in ['active', 'inactive', 'offline', 'error']:
-
-                if last_snapshot:
-                    if last_snapshot.timestamp > datetime.now(timezone.utc) - timedelta(days=1):
-                        station.status = 'active'
-                    elif last_snapshot.timestamp > datetime.now(timezone.utc) - timedelta(days=7):
-                        station.status = 'inactive'
-                    else:
-                        station.status = 'offline'
-                else:
-                    station.status = 'error'
-            else:
-                pass
-
-            metadata[station.identifier]['status_new'] = station.status
-            station.save()
-        
-        except Exception as e:
-            print("Error: ", e)
-            pass
-
-    metadata['duration'] = datetime.now() - start
-
-    print("StationStatusUpdate, duration: ", datetime.now() - start)
-    return metadata
+    with task_lock('updateStationStatus', timeout=600) as acquired:
+        if not acquired:
+            print("updateStationStatus: jiz bezi, preskakuji")
+            return "skipped: already running"
+        with task_timeout(300, 'updateStationStatus'):
+            return update_all_stations()
 
 
 class MeteorClusterer:

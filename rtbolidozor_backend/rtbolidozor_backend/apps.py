@@ -15,7 +15,6 @@ class RtbolidozorBackendConfig(AppConfig):
                     schedule_type=Schedule.MINUTES,
                     minutes=15,
                     repeats=-1,
-                    timeout=60 * 14,
                 )
                 print("Scheduled: file_index (kazdych 15 minut, posledni 2 hodiny)")
 
@@ -35,6 +34,15 @@ class RtbolidozorBackendConfig(AppConfig):
                     repeats=-1,
                 )
                 print("Scheduled: weekly_reindex_and_backfill (jednou tydne, mesic dozadu)")
+
+            if not Schedule.objects.filter(func='rtbolidozor_backend.tasks.updateStationStatus').exists():
+                Schedule.objects.create(
+                    func='rtbolidozor_backend.tasks.updateStationStatus',
+                    schedule_type=Schedule.MINUTES,
+                    minutes=15,
+                    repeats=-1,
+                )
+                print("Scheduled: updateStationStatus (kazdych 15 minut)")
 
         except Exception as e:
             print(f"Chyba pri registraci scheduled tasku: {e}")

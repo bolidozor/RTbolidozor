@@ -55,6 +55,7 @@ class Station(models.Model):
     STATUS_CHOICES = [
         ('active', 'Active'),
         ('inactive', 'Inactive'),
+        ('offline', 'Offline'),
         ('maintenance', 'Maintenance'),
         ('retired', 'Retired'),
         ('pending', 'Pending'),
