@@ -114,7 +114,6 @@ export const stats: Stats = {
     active_stations_year: 20,
     active_stations_month: 10,
     avg_duration: 1.234,
-    date_from: '2014-05-06T07:08:09+00:00',
     date_to: '2026-12-27T00:00:00+00:00',
   },
   daily: {

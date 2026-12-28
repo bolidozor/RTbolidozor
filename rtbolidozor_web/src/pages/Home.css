@@ -191,7 +191,7 @@
       top: 69%;
     }
     .figures {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .latest {
       grid-auto-columns: minmax(0, 1fr);

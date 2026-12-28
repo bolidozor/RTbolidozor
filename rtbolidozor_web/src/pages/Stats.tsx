@@ -75,7 +75,6 @@ function StatsContent({ stats }: { stats: Stats }) {
         <Figure label="multi-station events" value={summary.total_multibolid.toLocaleString('en')} />
         <Figure label={`active stations, ${PERIODS[period].span}`} value={String(summary[`active_stations_${period}`])} />
         <Figure label="average duration" value={summary.avg_duration ? `${summary.avg_duration.toFixed(2)} s` : '—'} />
-        <Figure label="first detection" value={summary.date_from?.slice(0, 10) ?? '—'} />
       </dl>
 
       <div className="controls">

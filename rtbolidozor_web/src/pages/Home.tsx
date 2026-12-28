@@ -99,12 +99,6 @@ export default function Home() {
             <dt>stations heard this month</dt>
             <dd>{summary.active_stations_month}</dd>
           </div>
-          {summary.date_from && (
-            <div>
-              <dt>first detection</dt>
-              <dd>{summary.date_from.slice(0, 4)}</dd>
-            </div>
-          )}
         </dl>
       )}
 

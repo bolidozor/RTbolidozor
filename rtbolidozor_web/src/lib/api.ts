@@ -139,7 +139,6 @@ export interface Stats {
     active_stations_year: number
     active_stations_month: number
     avg_duration: number | null
-    date_from: string | null
     date_to: string | null
   }
   daily: CountsByStation & { dates: string[] }
