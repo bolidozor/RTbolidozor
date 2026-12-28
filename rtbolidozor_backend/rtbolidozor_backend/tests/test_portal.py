@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import redis
 from django.test import SimpleTestCase, TestCase
+from django.utils.module_loading import import_string
 from django_q.models import OrmQ, Task
 from django_q.tasks import async_task
 
@@ -188,6 +189,19 @@ class DaysTest(TestCase):
         OrmQ.objects.all().delete()
         self.run_day(lambda start, end: None, day='2026-02-02')
         self.assertEqual(self.next, [])
+
+    def test_whole_period_goes_through_the_queue(self):
+        for name, work in (('index_days', '_index'), ('calibrate_days', '_calibrate'), ('regroup_days', '_regroup'),
+                           ('fill_in_days', '_fill_in')):
+            days = []
+            with patch.object(jobs, work, lambda start, end: days.append(f'{start.date()}')):
+                jobs.enqueue(name, 'sprava', day='2026-02-01', last='2026-02-03')
+                while row := OrmQ.objects.first():
+                    task = row.task
+                    self.assertEqual((OrmQ.objects.count(), task['group']), (1, 'internal:sprava'))
+                    row.delete()
+                    import_string(task['func'])(*task['args'], **task['kwargs'])
+            self.assertEqual(days, ['2026-02-01', '2026-02-02', '2026-02-03'], name)
 
     def test_busy_day_is_repeated(self):
         self.run_day(lambda start, end: 'skipped: calibrate_time is running')

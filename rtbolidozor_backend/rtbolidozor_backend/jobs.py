@@ -163,6 +163,8 @@ def title(path):
 
 def enqueue(name, username, **parameters):
     job = JOBS[name]
+    if name.endswith('_days'):
+        parameters['by'] = username     # the next days are put in the queue under the same name
     # Without ack_failure django-q would repeat a failed task every hour until it succeeds
     return async_task(job.path, **parameters, q_options={
         'timeout': job.timeout, 'ack_failure': True, 'group': f'{GROUP}{username}'[:100]})
