@@ -1,0 +1,21 @@
+# Switches the site from the Vue frontend to the React one:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.react.yml pull web
+#   docker compose -f docker-compose.yml -f docker-compose.react.yml up -d --build web nginx
+#
+# The Vue container keeps running. To switch back:
+#
+#   docker compose up -d --build nginx
+services:
+  web:
+    image: ghcr.io/bolidozor/bolidozor-web:${WEB_TAG:-nextgen}
+    container_name: bolidozor-web
+    restart: unless-stopped
+    networks:
+      - internal_net
+
+  nginx:
+    volumes:
+      - ./rtbolidozor_nginx/frontend.react.conf:/etc/nginx/frontend.conf:ro
+    depends_on:
+      - web
