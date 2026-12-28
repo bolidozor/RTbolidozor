@@ -141,7 +141,7 @@ class MatchTest(TestCase):
         gmn.match_night(NIGHT, [t])
         self.assertEqual((GmnMatch.objects.get().grade, GmnMatch.objects.get().stations), ('probable', 3))
 
-    def test_short_recordings_seen_by_cameras_make_a_multibolid(self):
+    def test_scattered_starts_seen_by_cameras_make_a_multibolid(self):
         t, period = trajectory(), (T0 - timedelta(minutes=5), T0 + timedelta(minutes=5))
         for station in ('DDMTREBIC-R4', 'JHSPILKA-R1'):
             self.recording(station, t, duration=1)
@@ -149,7 +149,7 @@ class MatchTest(TestCase):
         gmn.match_night(NIGHT, [t])
         self.assertFalse(MultiStationEvent.objects.exists())        # dve stanice nestaci
 
-        self.recording('FLZ-R0', t, duration=2.4)
+        self.recording('FLZ-R0', t, delay=-.6, duration=2.4)     # moc pozdeji nez ostatni
         multibolids.recompute(*period)
         self.assertFalse(MultiStationEvent.objects.exists())
         gmn.match_night(NIGHT, [t])
@@ -173,8 +173,10 @@ class MatchTest(TestCase):
         self.assertEqual(GmnMatch.objects.get().multibolid, multibolid)
         self.assertEqual(MultiStationEvent.objects.get().status, 'precise')
 
-        # S dlouhym zaznamem plati obycejne pravidlo i bez shody
-        Event.objects.filter(station_id='FLZ-R0').update(duration=5)
+        # Kdyz zacatky souhlasi, plati obycejne pravidlo i bez shody
+        event = Event.objects.get(station_id='FLZ-R0')
+        event.corrected_start_time -= timedelta(seconds=1)
+        event.save()
         gmn.match_night(NIGHT, [other])
         multibolids.recompute(*period)
         self.assertEqual(MultiStationEvent.objects.get().status, 'precise')

@@ -10,23 +10,35 @@ URL = '/api/v1/multiStationEvent/'
 
 
 class GroupingTest(SimpleTestCase):
-    def groups(self, *events):
-        return [[e[3] for e in g] for g in multibolids.group_events(
-            [(t, station, duration, i) for i, (t, station, duration) in enumerate(events)])]
+    def groups(self, *events, exact=True):
+        return [sorted(e[3] for e in g) for g in multibolids.group_events(
+            [(t, station, duration, i, exact) for i, (t, station, duration, *_) in enumerate(events)])]
 
     def test_counts_stations_not_recordings(self):
         self.assertEqual(self.groups((0, 'A', 5), (.5, 'A', 5), (1, 'B', 5)), [])
-        self.assertEqual(self.groups((0, 'A', 5), (.9, 'A', 5), (1, 'B', 5), (1.5, 'C', 5)), [[1, 2, 3]])
+        self.assertEqual(self.groups((0, 'A', 5), (.4, 'A', 5), (.5, 'B', 5), (1, 'C', 5)), [[1, 2, 3]])
 
-    def test_starts_must_be_within_two_seconds(self):
-        self.assertEqual(self.groups((0, 'A', 5), (1, 'B', 1), (2, 'C', None)), [[0, 1, 2]])
-        self.assertEqual(self.groups((0, 'A', 5), (1, 'B', 5), (2.1, 'C', 5)), [])
+    def test_verified_time(self):
+        self.assertEqual(self.groups((0, 'A', 1), (.5, 'B', 1), (1, 'C', None)), [[0, 1, 2]])
+        self.assertEqual(self.groups((0, 'A', .1), (.5, 'B', .5), (1, 'C', .1)), [[0, 1, 2]])
+        self.assertEqual(self.groups((0, 'A', .4), (.5, 'B', .4), (1, 'C', None)), [])
+        self.assertEqual(self.groups((0, 'A', 5), (.5, 'B', 5), (1.1, 'C', 5)), [])
 
-    def test_one_recording_must_be_long(self):
-        self.assertEqual(self.groups((0, 'A', 2), (1, 'B', 2), (1, 'C', 3)), [])
+    def test_estimated_time(self):
+        self.assertEqual(self.groups((0, 'A', 5), (1, 'B', 1), (2, 'C', None), exact=False), [[0, 1, 2]])
+        self.assertEqual(self.groups((0, 'A', 5), (1, 'B', 5), (2.1, 'C', 5), exact=False), [])
+        self.assertEqual(self.groups((0, 'A', 2), (.1, 'B', 2), (.2, 'C', 3), exact=False), [])
+
+    def test_estimated_recording_does_not_spoil_verified_ones(self):
+        events = [(i / 10, s, 1, s, s != 'D') for i, s in enumerate('ABCD')]
+        self.assertEqual([[e[3] for e in g] for g in multibolids.group_events(events)], [['A', 'B', 'C']])
+
+    def test_late_starting_station(self):
+        self.assertEqual(self.groups((0, 'A', 1), (.3, 'B', 1), (1.6, 'JHSPILKA-R1', 1)), [[0, 1, 2]])
+        self.assertEqual(self.groups((0, 'A', 1), (.3, 'B', 1), (1.6, 'C', 1)), [])
 
     def test_two_meteors_shortly_after_each_other(self):
-        found = self.groups(*[(t, s, 5) for t in (0, 3) for s in 'ABC'], (1.2, 'D', 5))
+        found = self.groups(*[(t, s, 5) for t in (0, 3) for s in 'ABC'], (.9, 'D', 5))
         self.assertEqual(sorted(map(sorted, found)), [[0, 1, 2, 6], [3, 4, 5]])
 
 
@@ -94,9 +106,9 @@ class RecomputeTest(TestCase):
 
     def test_multibolid_on_the_edge_is_left_alone(self):
         for i, s in enumerate('ABC'):
-            self.event(s, i)
+            self.event(s, i / 2)
         self.recompute()
-        edge = T0 + timedelta(seconds=31.5)     # obdobi s okrajem zacina az za prvnim zaznamem
+        edge = T0 + timedelta(seconds=30.75)     # obdobi s okrajem zacina az za prvnim zaznamem
         multibolids.recompute(edge, edge + timedelta(hours=1))
         multibolid = MultiStationEvent.objects.get()
         self.assertEqual((multibolid.status, multibolid.events.count()), ('precise', 3))

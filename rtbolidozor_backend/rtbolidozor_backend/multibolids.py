@@ -13,8 +13,15 @@ from .metadata import combine
 from .models import CachedStats, Event, GmnRecording, MultiStationEvent
 
 MIN_STATIONS = 3
-MAX_SPREAD = 2.0            # [s] mezi prvnim a poslednim zacatkem; u srpnovych shod s GMN nejvys 1,92 s
+EXACT_SPREAD = 1.0          # [s] mezi prvnim a poslednim zacatkem, kdyz maji vsechny zaznamy overeny cas
+EXACT_LONGEST = 0.5         # [s] aspon jeden z nich musi byt takhle dlouhy
+
+# Kdyz ma nektery zaznam jen rychly odhad casu:
+MAX_SPREAD = 2.0            # [s]
 MIN_LONGEST = 3.0           # [s] aspon jeden zaznam musi byt delsi, kratkych je na nahodne shody moc
+
+# [s] o kolik pozdeji nez ostatni zacina stanice nahravat; zmereno na srpnu a prosinci 2026, hodiny jdou spravne
+START_LAG = {'DDMTREBIC-R4': 1.0, 'JHSPILKA-R1': 1.0}
 
 MARGIN = timedelta(seconds=30)
 CALIBRATED = ('gps', 'gps_interp', 'ntp')
@@ -28,18 +35,32 @@ CHANCE_DAYS = 400
 
 
 def group_events(events):
-    """Rozdeli udalosti [(cas, stanice, delka, cokoli)] do skupin ze stejne chvile.
+    """Rozdeli udalosti [(cas, stanice, delka, cokoli, overeny cas)] do skupin ze stejne chvile.
 
     Prednost ma skupina s vic stanicemi, pri shode ta uzsi. Z kazde stanice je ve
     skupine jen zaznam nejbliz ke stredu.
     """
-    events = sorted(events, key=lambda e: e[0])
+    events = sorted(events, key=_start)
     groups, start = [], 0
     for i in range(1, len(events) + 1):
-        if i == len(events) or events[i][0] - events[i - 1][0] > MAX_SPREAD:
+        if i == len(events) or _start(events[i]) - _start(events[i - 1]) > MAX_SPREAD:
             groups += _group_chunk(events[start:i])
             start = i
     return groups
+
+
+def _start(event):
+    """Cas, kdy by zaznam zacal, kdyby vsechny stanice nahravaly stejne."""
+    return event[0] - START_LAG.get(event[1], 0)
+
+
+def _is_multibolid(events):
+    if len({e[1] for e in events}) < MIN_STATIONS:
+        return False
+    longest = max(e[2] or 0 for e in events)
+    if all(e[4] for e in events):
+        return _start(events[-1]) - _start(events[0]) <= EXACT_SPREAD and longest >= EXACT_LONGEST
+    return longest > MIN_LONGEST
 
 
 def _group_chunk(events):
@@ -47,21 +68,22 @@ def _group_chunk(events):
     while len(events) >= MIN_STATIONS:
         best, best_score = None, None
         for i, first in enumerate(events):
-            window = [e for e in events[i:] if e[0] - first[0] <= MAX_SPREAD]
-            stations = len({e[1] for e in window})
-            if stations < MIN_STATIONS or max(e[2] or 0 for e in window) <= MIN_LONGEST:
-                continue
-            score = stations, -(window[-1][0] - first[0])
-            if best is None or score > best_score:
-                best, best_score = window, score
+            near = [e for e in events[i:] if _start(e) - _start(first) <= MAX_SPREAD]
+            exact = [e for e in near if e[4] and _start(e) - _start(first) <= EXACT_SPREAD]
+            for window in near, exact:
+                if not _is_multibolid(window):
+                    continue
+                score = len({e[1] for e in window}), -(_start(window[-1]) - _start(window[0]))
+                if best is None or score > best_score:
+                    best, best_score = window, score
         if best is None:
             break
-        middle = best[len(best) // 2][0]
+        middle = _start(best[len(best) // 2])
         closest = {}
-        for event in sorted(best, key=lambda e: abs(e[0] - middle)):
+        for event in sorted(best, key=lambda e: abs(_start(e) - middle)):
             closest.setdefault(event[1], event)
-        chosen = sorted(closest.values(), key=lambda e: e[0])
-        if max(e[2] or 0 for e in chosen) > MIN_LONGEST:
+        chosen = sorted(closest.values(), key=_start)
+        if _is_multibolid(chosen):
             groups.append(chosen)
         events = [e for e in events if e not in best]
     return groups
@@ -140,7 +162,8 @@ def recompute(start, end):
             old.append((multibolid, [e.pk for e in members]))
 
         groups = [[e[3] for e in group] for group in group_events(
-            [(e.corrected_start_time.timestamp(), e.station_id, e.duration, e.pk) for e in events.values()])]
+            [(e.corrected_start_time.timestamp(), e.station_id, e.duration, e.pk, e.time_source in CALIBRATED)
+             for e in events.values()])]
         _add_gmn_groups(groups, events)
         matched = _match_old(groups, old)
         kept = set()
@@ -199,11 +222,13 @@ def store_chance_matches(day):
     """
     start = day.replace(hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=1)
-    events = [(when.timestamp(), station, duration, None) for when, station, duration in _timed_events(
-        start, end).values_list('corrected_start_time', 'station_id', 'duration')]
+    events = [(when.timestamp(), station, duration, source in CALIBRATED)
+              for when, station, duration, source in _timed_events(start, end).values_list(
+                  'corrected_start_time', 'station_id', 'duration', 'time_source')]
     order = {station: i for i, station in enumerate(sorted({e[1] for e in events}))}
     # Kvadraty, aby i rozdil posunu byl u kazde dvojice stanic jiny
-    chance = sum(len(group_events([(t + 60 * shift * order[s] ** 2, s, d, i) for i, (t, s, d, _) in enumerate(events)]))
+    chance = sum(len(group_events([(t + 60 * shift * order[s] ** 2, s, d, i, exact)
+                                   for i, (t, s, d, exact) in enumerate(events)]))
                  for shift in CHANCE_SHIFTS) / len(CHANCE_SHIFTS)
     found = MultiStationEvent.objects.filter(timestamp__range=(start, end)).exclude(status='cancelled').count()
     row, _ = CachedStats.objects.get_or_create(key='multibolid_chance', defaults={'data': {}})

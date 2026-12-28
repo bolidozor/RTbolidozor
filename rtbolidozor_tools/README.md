@@ -73,9 +73,12 @@ docker exec bolidozor-worker python3 manage.py shell -c \
 
 ### Multibolidy
 
-Multibolid jsou aspoň tři stanice, jejichž záznamy začaly do 2 s od sebe, a aspoň jeden je delší než 3 s.
+Multibolid jsou aspoň tři stanice, jejichž záznamy s ověřeným časem začaly do 1 s od sebe, a aspoň jeden
+trvá 0,5 s nebo déle.
+Dokud má některý záznam jen rychlý odhad času, stačí 2 s, ale aspoň jeden musí být delší než 3 s. Předem se
+srovná, že některé stanice začínají nahrávat později (`START_LAG`).
 Když meteor na třech stanicích potvrdí i dráha z GMN (stupeň `confirmed` nebo `probable`, viz níže), stačí
-i kratší záznamy. Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené období přepočítá a adresy zůstávají.
+to samo o sobě. Meze jsou na začátku souboru `multibolids.py`. Po kalibraci se dotčené období přepočítá a adresy zůstávají.
 
 | Stav | Význam |
 |------|-------------|
