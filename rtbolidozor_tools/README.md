@@ -32,6 +32,12 @@ Každý task je chráněn Redis zámkem — pokud ještě běží předchozí in
 Rozhoduje čas pozorování z názvu souboru, takže doindexování starých dat stanici neoživí.
 Když není připojené úložiště, stavy se nemění a task skončí chybou.
 
+Datum `last_active` udržuje indexace. Pokud je starší než snímky v databázi, opraví ho jednorázově:
+
+```bash
+docker exec bolidozor-worker python3 manage.py fix_last_active
+```
+
 Ruční spuštění:
 
 ```bash

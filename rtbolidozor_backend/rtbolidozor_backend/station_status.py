@@ -152,6 +152,23 @@ def mark_active(station_id, file_time):
         Station.objects.filter(pk=station_id, last_active__lt=file_time).update(last_active=file_time)
 
 
+def fix_last_active():
+    """Posune last_active vsech stanic na nejnovejsi snimek v databazi a vrati zmeny.
+
+    Hodnota muze byt starsi nez data, ktera se zaindexovala drive, nez ji indexace
+    zacala udrzovat. Pravidelna uloha to nedohledava, dotaz cte celou tabulku snimku.
+    """
+    now = datetime.now(timezone.utc)
+    newest = dict(Snapshot.objects.filter(timestamp__lte=now).order_by()
+                  .values_list('station').annotate(Max('timestamp')))
+    changes = {}
+    for station in Station.objects.filter(pk__in=newest).order_by('pk'):
+        if station.last_active < newest[station.pk]:
+            mark_active(station.pk, newest[station.pk])
+            changes[station.pk] = (station.last_active, newest[station.pk])
+    return changes
+
+
 def update_station(station, station_dirs, now):
     """Prepocita stav jedne stanice a vrati novy stav."""
     recent = scan_recent_files(station_dirs, now)

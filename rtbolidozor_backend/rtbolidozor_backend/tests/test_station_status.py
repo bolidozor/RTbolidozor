@@ -3,10 +3,12 @@ import os
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from unittest import mock
 
 import numpy as np
 from astropy.io import fits
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django_q.models import Schedule
 
@@ -158,6 +160,24 @@ class UpdateStationsTest(TestCase):
         Snapshot.objects.create(station=station, timestamp=NOW - timedelta(days=2))
         self.assertEqual(self.status('CLOCK-R0'), 'inactive')
 
+    def test_old_last_active_is_fixed_from_database(self):
+        """DDMTREBIC-R4: last_active bylo o dva roky starsi nez posledni snimek."""
+        stale = self.station('DDMTREBIC-R4', 'offline')
+        current = self.station('ZEBRAK-R5')
+        newest = NOW - timedelta(days=65)
+        Station.objects.filter(pk=stale.pk).update(last_active=NOW - timedelta(days=780))
+        Station.objects.filter(pk=current.pk).update(last_active=NOW)
+        for station in (stale, current):
+            for when in (newest - timedelta(days=1), newest, NOW + timedelta(days=5), None):
+                Snapshot.objects.create(station=station, timestamp=when)
+
+        call_command('fix_last_active', stdout=StringIO())
+        stale.refresh_from_db()
+        current.refresh_from_db()
+        self.assertEqual(stale.last_active, newest)
+        self.assertEqual(current.last_active, NOW)
+        self.assertEqual(self.status('DDMTREBIC-R4'), 'offline')
+
     def test_missing_storage_keeps_statuses(self):
         self.station('FLZ-R0')
         with tempfile.TemporaryDirectory() as empty:
@@ -184,6 +204,15 @@ class UpdateStationsTest(TestCase):
 
 
 class ScheduleTest(TestCase):
+    def test_old_hourly_schedule_is_shortened(self):
+        from django.apps import apps
+        func = 'rtbolidozor_backend.tasks.updateStationStatus'
+        Schedule.objects.filter(func=func).delete()
+        Schedule.objects.create(func=func, schedule_type=Schedule.HOURLY)
+        apps.get_app_config('rtbolidozor_backend').ready()
+        schedule = Schedule.objects.get(func=func)
+        self.assertEqual((schedule.schedule_type, schedule.minutes), (Schedule.MINUTES, 15))
+
     def test_all_tasks_are_scheduled_once(self):
         from django.apps import apps
         Schedule.objects.all().delete()
