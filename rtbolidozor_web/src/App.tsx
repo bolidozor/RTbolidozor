@@ -12,6 +12,7 @@ const Clocks = lazy(() => import('./pages/Clocks'))
 const Events = lazy(() => import('./pages/Events'))
 const MapPage = lazy(() => import('./pages/Map'))
 const Multibolid = lazy(() => import('./pages/Multibolid'))
+const MultibolidDetail = lazy(() => import('./pages/MultibolidDetail'))
 const Snap = lazy(() => import('./pages/Snap'))
 const Stations = lazy(() => import('./pages/Stations'))
 const StatsPage = lazy(() => import('./pages/Stats'))
@@ -111,6 +112,7 @@ export default function App() {
             <Route path="/map" element={<MapPage />} />
             <Route path="/realtime" element={<Navigate to="/map" replace />} />
             <Route path="/multibolid" element={<Multibolid />} />
+            <Route path="/multibolid/:id" element={<MultibolidDetail />} />
             <Route path="/events" element={<Events />} />
             <Route path="/stats" element={<StatsPage />} />
             <Route path="/snapView" element={<Snap />} />

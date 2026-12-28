@@ -60,6 +60,11 @@ class RecomputeTest(TestCase):
     def recompute(self):
         return multibolids.recompute(T0 - timedelta(hours=1), T0 + timedelta(hours=1))
 
+    def test_unknown_address_is_an_empty_answer(self):
+        for address in ('nonsense', '00000000-0000-4000-8000-000000000000'):
+            response = self.client.get(URL, {'id': address})
+            self.assertEqual((response.status_code, response.json()['results']), (200, []))
+
     def test_calibration_keeps_address(self):
         events = [self.event(s, i / 2, 'estimate') for i, s in enumerate('ABC')]
         multibolids.recompute_estimated(now=T0 + timedelta(minutes=10))

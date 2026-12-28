@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { MultiStationEvent } from '../lib/api'
 
 export function PageHead({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -14,6 +15,17 @@ export function Notice({ error, children }: { error?: boolean; children: ReactNo
     <div className={`notice ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>
       {children}
     </div>
+  )
+}
+
+/** Says when a multi-station event is not final. */
+export function GroupStatus({ group: { status } }: { group: MultiStationEvent }) {
+  if (status === 'cancelled') return <span className="status bad">cancelled</span>
+  if (status !== 'preliminary') return null
+  return (
+    <span className="status warning" title="The times are not calibrated yet, stations may change">
+      preliminary
+    </span>
   )
 }
 

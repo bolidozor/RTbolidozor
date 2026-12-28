@@ -1,12 +1,13 @@
 import { lazy, Suspense, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, Navigate, useSearchParams } from 'react-router'
 import { previewUrl, type MultiStationEvent, type Page } from '../lib/api'
+import { multibolidLink } from '../lib/meteor'
 import { formatClock, formatDate, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
 import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import MetadataList from './MetadataList'
 import './Multibolid.css'
-import { Icon, Notice, PageHead, Segmented } from './ui'
+import { GroupStatus, Icon, Notice, PageHead, Segmented } from './ui'
 
 const CameraPath = lazy(() => import('./CameraPath'))
 
@@ -18,23 +19,17 @@ function Group({ group }: { group: MultiStationEvent }) {
     <article className="card">
       <header>
         <div>
-          <h2 className="numeric">{formatClock(timestamp)} UTC</h2>
+          <h2 className="numeric">
+            <Link to={multibolidLink(group.id)}>{formatClock(timestamp)} UTC</Link>
+          </h2>
           <p className="muted">
             {formatDate(timestamp)}, {events.length} station{events.length === 1 ? '' : 's'}{' '}
-            {group.status === 'preliminary' && (
-              <span className="status warning" title="The times are not calibrated yet, stations may change">
-                preliminary
-              </span>
-            )}
-            {group.status === 'cancelled' && <span className="status bad">cancelled</span>}
+            <GroupStatus group={group} />
           </p>
-          {group.status === 'cancelled' && (
-            <p>After the time calibration, fewer than three stations heard this at the same moment.</p>
-          )}
         </div>
         <div className="actions">
-          <Link to={`/multibolid?id=${group.id}`} className="button" aria-label="Permalink" title="Permalink">
-            <Icon name="link" />
+          <Link to={multibolidLink(group.id)} className="button">
+            Details
           </Link>
           <button type="button" className="button" aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
             {zoom ? 'Smaller' : 'Larger'}
@@ -111,13 +106,19 @@ function Group({ group }: { group: MultiStationEvent }) {
   )
 }
 
+/** The list, or for addresses from before events had their own pages, the page of one event. */
 export default function Multibolid() {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
   const id = params.get('id')
+  return id ? <Navigate to={multibolidLink(id)} replace /> : <List />
+}
+
+function List() {
+  const [params, setParams] = useSearchParams()
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1)
   const withCameras = params.get('gmn') === '1'
   const filter: Record<string, string> = withCameras ? { gmn: '1' } : {}
-  const query = new URLSearchParams(id ? { id } : { page: String(page), ...filter })
+  const query = new URLSearchParams({ page: String(page), ...filter })
   const { data, loading, error } = useJson<Page<MultiStationEvent>>(`/api/v1/multiStationEvent/?${query}`)
 
   const goTo = (target: number) => {
@@ -139,34 +140,31 @@ export default function Multibolid() {
   return (
     <div className="page multibolid-view">
       <PageHead title="Multi-station events">Meteors that several stations heard at the same moment.</PageHead>
-      {id && <Link to="/multibolid">Show all multi-station events</Link>}
-      {!id && (
-        <div className="filters">
-          <Segmented
-            label="Show"
-            options={[
-              [false, 'All'],
-              [true, 'Seen by cameras'],
-            ]}
-            value={withCameras}
-            onChange={(only) => setParams(only ? { gmn: '1' } : {})}
-          />
-          {withCameras && (
-            <a href="/api/v1/gmnMatch.csv" className="button" download>
-              Download CSV
-            </a>
-          )}
-        </div>
-      )}
+      <div className="filters">
+        <Segmented
+          label="Show"
+          options={[
+            [false, 'All'],
+            [true, 'Seen by cameras'],
+          ]}
+          value={withCameras}
+          onChange={(only) => setParams(only ? { gmn: '1' } : {})}
+        />
+        {withCameras && (
+          <a href="/api/v1/gmnMatch.csv" className="button" download>
+            Download CSV
+          </a>
+        )}
+      </div>
       {loading && !data && <Notice>Loading…</Notice>}
       {error && <Notice error>{error}</Notice>}
       {!loading && data?.results.length === 0 && (
-        <Notice>{id ? 'This event was not found.' : withCameras ? 'No events seen by cameras yet.' : 'No multi-station events yet.'}</Notice>
+        <Notice>{withCameras ? 'No events seen by cameras yet.' : 'No multi-station events yet.'}</Notice>
       )}
       {data?.results.map((group) => (
         <Group key={group.id} group={group} />
       ))}
-      {!id && pagination}
+      {pagination}
     </div>
   )
 }

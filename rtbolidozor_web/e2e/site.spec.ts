@@ -8,6 +8,7 @@ const PAGES: [path: string, ready: string][] = [
   ['/map', '.marker'],
   [`/events?${WINDOW}&selected=1`, 'img[alt="Snapshot"]'],
   ['/multibolid', 'article .recording'],
+  ['/multibolid/11111111-1111-4111-8111-111111111111', '.meteor-map .leaflet-interactive'],
   ['/snapView?time=2026-12-14T01:30:00', '.frame img'],
   ['/stations', '.receivers'],
   ['/stats', '.apexcharts-series'],
@@ -54,7 +55,7 @@ for (const [path, ready] of PAGES) {
     expect(errors).toEqual([])
 
     if (process.env.SCREENSHOTS) {
-      const name = path.replace(/\?.*/, '').slice(1) || 'home'
+      const name = path.replace(/\?.*/, '').slice(1).replace('/', '-') || 'home'
       await page.waitForTimeout(400)
       await page.screenshot({ path: `${process.env.SCREENSHOTS}/${name}-${test.info().project.name}.png`, fullPage: path !== '/map' })
     }

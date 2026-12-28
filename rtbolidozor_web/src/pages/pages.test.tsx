@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import type { MultiStationEvent } from '../lib/api'
 import { event, gmnMatch, group, observatory, page, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
 import { mockApi, renderApp } from '../test/render'
 
@@ -152,13 +153,12 @@ describe('multi-station events', () => {
     expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=2')
   })
 
-  it('shows one group by its permalink', async () => {
-    const requests = mockApi({ '/api/v1/multiStationEvent/': page(groups) })
-    renderApp('/multibolid?id=abc')
-    await userEvent.click(await screen.findByText('Times and files'))
-    expect(screen.getByRole('table')).toHaveTextContent('0.500 s')
-    expect(requests).toEqual(['/api/v1/multiStationEvent/?id=abc'])
-    expect(screen.queryByRole('button', { name: 'Older' })).not.toBeInTheDocument()
+  it('opens the page of one event from the list', async () => {
+    mockApi({ '/api/v1/multiStationEvent/': page(groups), '/api/v1/observatories/': [] })
+    const { address } = renderApp('/multibolid')
+    await userEvent.click(await screen.findByRole('link', { name: 'Details' }))
+    expect(address()).toBe('/multibolid/abc')
+    expect(await screen.findByRole('heading', { level: 1, name: '2026-12-27 10:15:00 UTC' })).toBeInTheDocument()
   })
 })
 
@@ -191,11 +191,64 @@ describe('state of a multi-station event', () => {
     await waitFor(() => expect(requests.at(-1)).toBe('/api/v1/multiStationEvent/?page=1&gmn=1'))
     expect(screen.getByRole('link', { name: 'Download CSV' })).toHaveAttribute('href', '/api/v1/gmnMatch.csv')
   })
+})
 
-  it('explains a cancelled group', async () => {
-    mockApi({ '/api/v1/multiStationEvent/': page([{ ...group('abc', [calibrated]), status: 'cancelled' }]) })
-    renderApp('/multibolid?id=abc')
+describe('page of a multi-station event', () => {
+  const a = {
+    ...event(1, '2026-12-27T10:15:09Z'),
+    corrected_start_time: '2026-12-27T10:15:00.123456Z',
+    time_source: 'gps' as const,
+    time_error: 0.000003,
+  }
+  const b = { ...event(2, '2026-12-27T10:15:09Z', station('BBB-R1')), corrected_start_time: '2026-12-27T10:15:00.623456Z' }
+  const observatories = [observatory('AAA', [a.station]), observatory('BBB', [b.station])]
+  const answer = (more: Partial<MultiStationEvent>, id = 'abc') => ({
+    '/api/v1/multiStationEvent/': page([{ ...group(id, [a, b]), ...more }]),
+    '/api/v1/observatories/': observatories,
+  })
+
+  it('shows every recording with its times and files', async () => {
+    const requests = mockApi(answer({ metadata: { reviewed: true } }))
+    renderApp('/multibolid/abc')
+    const first = (await screen.findByRole('heading', { level: 3, name: 'Station AAA-R1' })).closest('li')!
+    expect(first).toHaveTextContent('10:15:00.123')
+    expect(first).toHaveTextContent('GPS ± 3 µs')
+    expect(first).toHaveTextContent('26543.2 Hz')
+    expect(within(first).getByRole('link', { name: 'Open in events' }).getAttribute('href')).toContain('selected=1')
+    expect(within(first).getByRole('link', { name: 'RAW file' })).toHaveAttribute('href', a.raw_file!.link)
+    expect(screen.getByText('+0.500 s')).toBeInTheDocument()
+    expect(screen.getByText('reviewed')).toBeInTheDocument()
+    expect(screen.getByText(/No camera path belongs to this event/)).toBeInTheDocument()
+    expect(requests).toContain('/api/v1/multiStationEvent/?id=abc')
+    expect(document.title).toContain('2026-12-27 10:15:09 UTC')
+  })
+
+  it('shows the path, the side view and what each station measured', async () => {
+    mockApi(answer({ gmn: [gmnMatch([a, b])] }))
+    renderApp('/multibolid/abc')
+    expect(await screen.findByRole('region', { name: 'Map of the meteor and the stations' })).toHaveTextContent('GRAVES')
+    expect(await screen.findByRole('region', { name: 'Side view' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Path seen by cameras' })).toHaveTextContent('PER')
+    const first = screen.getByRole('heading', { level: 3, name: 'Station AAA-R1' }).closest('li')!
+    expect(first).toHaveTextContent('Reflection height100.5 km')
+    expect(first).toHaveTextContent('Speed from the echo61.1 km/s')
+  })
+
+  it('follows old addresses and merged events', async () => {
+    mockApi(answer({}, 'new'))
+    const { address } = renderApp('/multibolid?id=old')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Recordings' })).toBeInTheDocument()
+    expect(address()).toBe('/multibolid/new')
+  })
+
+  it('explains a cancelled event and an unknown address', async () => {
+    mockApi(answer({ status: 'cancelled' }))
+    const { unmount } = renderApp('/multibolid/abc')
     expect(await screen.findByText(/fewer than three stations/)).toBeInTheDocument()
+    unmount()
+    mockApi({ '/api/v1/multiStationEvent/': page([]) })
+    renderApp('/multibolid/nothing')
+    expect(await screen.findByText('This event was not found.')).toBeInTheDocument()
   })
 })
 

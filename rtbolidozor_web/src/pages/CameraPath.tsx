@@ -8,9 +8,9 @@ import { formatPreciseClock } from '../lib/time'
 const percent = (ratio: number | null) => (ratio === null ? 'not measurable' : `${Math.round(ratio * 100)} %`)
 
 /** What the cameras of the Global Meteor Network know about a meteor that our stations heard. */
-export default function CameraPath({ match }: { match: GmnMatch }) {
+export default function CameraPath({ match, colors }: { match: GmnMatch; colors?: Record<string, string> }) {
   const { trajectory, recordings } = match
-  const chart = useMemo(() => dopplerChart(match), [match])
+  const chart = useMemo(() => dopplerChart(match, colors), [match, colors])
   const facts: [string, string][] = [
     ['Shower', trajectory.shower || 'sporadic'],
     ['Speed', `${trajectory.initial_speed.toFixed(1)} km/s`],

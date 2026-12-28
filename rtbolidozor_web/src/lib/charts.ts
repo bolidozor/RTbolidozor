@@ -1,6 +1,7 @@
 import type { ApexOptions } from 'apexcharts'
 import type { GmnMatch, Stats, TimeStatistics } from './api'
 import { formatOffset, offsetSeries } from './clocks'
+import { extent, heightAt, OTHER_COLOR, stationColors } from './meteor'
 
 export type Period = '5year' | 'year' | 'month'
 
@@ -20,8 +21,6 @@ export interface Chart {
 // color blindness checks on the background of the cards.
 const SERIES = '#f0624f'
 const SECOND_SERIES = '#9a6cf0'
-// One for each station of a meteor, in this order. The set passes the same checks.
-const STATIONS = [SERIES, SECOND_SERIES, '#1f9e8a', '#c98500', '#3987e5', '#d55181']
 
 const LABELS = { colors: '#a99fb8', fontSize: '12px' }
 const X_AXIS = {
@@ -141,15 +140,18 @@ export function offsetChart(rows: TimeStatistics[], key: 'sample_offset' | 'syst
  * Expected Doppler shift of the head at every station, against the time from the
  * start of the path seen by the cameras. Solid where they saw it, dashed outside.
  */
-export function dopplerChart({ trajectory, recordings }: GmnMatch): Chart {
+export function dopplerChart(
+  { trajectory, recordings }: GmnMatch,
+  colors = stationColors(recordings.map((recording) => recording.station)),
+): Chart {
   const start = Date.parse(trajectory.time)
-  const shown = recordings.slice(0, STATIONS.length)
+  const shownColors = recordings.map((recording) => colors[recording.station] ?? OTHER_COLOR)
   const lines = [true, false].flatMap((optical) =>
-    shown.map(({ station, reflection_time, curve }, i) => {
+    recordings.map(({ station, reflection_time, curve }, i) => {
       const offset = (Date.parse(reflection_time) - start) / 1000
       return {
         name: optical ? station : `${station}, not seen by cameras`,
-        color: STATIONS[i],
+        color: shownColors[i],
         // The dashed line starts at the last solid point, so that there is no gap
         data: curve.map(([seconds, hertz, seen], k) => ({
           x: Number((offset + seconds).toFixed(3)),
@@ -158,8 +160,8 @@ export function dopplerChart({ trajectory, recordings }: GmnMatch): Chart {
       }
     }),
   )
-  const used = lines.map((line, i) => ({ ...line, dash: i < shown.length ? 0 : 5 })).filter(
-    (line, i) => i < shown.length || line.data.some((point) => point.y !== null),
+  const used = lines.map((line, i) => ({ ...line, dash: i < recordings.length ? 0 : 5 })).filter(
+    (line, i) => i < recordings.length || line.data.some((point) => point.y !== null),
   )
   return {
     series: used.map(({ name, color, data }) => ({ name, color, data })),
@@ -171,8 +173,8 @@ export function dopplerChart({ trajectory, recordings }: GmnMatch): Chart {
       legend: {
         ...DARK.legend,
         showForSingleSeries: true,
-        customLegendItems: shown.map((recording) => recording.station),
-        markers: { fillColors: STATIONS.slice(0, shown.length) } as NonNullable<ApexOptions['legend']>['markers'],
+        customLegendItems: recordings.map((recording) => recording.station),
+        markers: { fillColors: shownColors } as NonNullable<ApexOptions['legend']>['markers'],
         onItemClick: { toggleDataSeries: false },
       },
       xaxis: {
@@ -183,6 +185,57 @@ export function dopplerChart({ trajectory, recordings }: GmnMatch): Chart {
       },
       yaxis: { labels: { style: LABELS, formatter: (value) => `${Math.round(value)} Hz` } },
       tooltip: { theme: 'dark', shared: false, x: { formatter: (value) => `${Number(value).toFixed(2)} s` } },
+    },
+  }
+}
+
+/** Height of the meteor along its path, and the points that reflected the signal to each station. */
+export function sideViewChart({ trajectory: path, recordings }: GmnMatch, colors: Record<string, string>): Chart {
+  const point = (km: number) => ({ x: Number(km.toFixed(2)), y: Number(heightAt(path, km).toFixed(2)) })
+  const [start, end] = extent(path)
+  const [min, max] = [Math.floor(start / 20) * 20, Math.ceil(end / 20) * 20]
+  const lines = [
+    { name: 'Seen by cameras', color: '#fddc9a', data: [point(0), point(path.length)], width: 4, dash: 0, marker: 0 },
+    { name: 'Before', color: '#fddc9a', data: [point(start), point(0)], width: 2, dash: 5, marker: 0 },
+    { name: 'After', color: '#fddc9a', data: [point(path.length), point(end)], width: 2, dash: 5, marker: 0 },
+    ...recordings.map(({ station, distance, height }) => ({
+      name: station,
+      color: colors[station] ?? OTHER_COLOR,
+      data: [{ x: Number(distance.toFixed(2)), y: Number(height.toFixed(2)) }],
+      width: 0,
+      dash: 0,
+      marker: 7,
+    })),
+  ]
+  return {
+    series: lines.map(({ name, color, data }) => ({ name, color, data })),
+    options: {
+      ...DARK,
+      chart: { ...DARK.chart, type: 'line', zoom: { enabled: false } },
+      stroke: { width: lines.map((line) => line.width), curve: 'straight', dashArray: lines.map((line) => line.dash) },
+      markers: { size: lines.map((line) => line.marker), strokeWidth: 2, strokeColors: '#181122' },
+      legend: {
+        ...DARK.legend,
+        customLegendItems: recordings.map((recording) => recording.station),
+        markers: { fillColors: lines.slice(3).map((line) => line.color) } as NonNullable<ApexOptions['legend']>['markers'],
+        onItemClick: { toggleDataSeries: false },
+      },
+      xaxis: {
+        ...X_AXIS,
+        type: 'numeric',
+        min,
+        max,
+        tickAmount: (max - min) / 20,
+        labels: { ...X_AXIS.labels, formatter: (value) => `${Math.round(Number(value))} km` },
+      },
+      yaxis: { labels: { style: LABELS, formatter: (value) => `${Math.round(value)} km` } },
+      tooltip: {
+        theme: 'dark',
+        shared: false,
+        intersect: true,
+        x: { formatter: (value) => `${Number(value).toFixed(1)} km` },
+        y: { formatter: (value) => `${value.toFixed(1)} km` },
+      },
     },
   }
 }

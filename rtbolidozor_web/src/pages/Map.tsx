@@ -6,6 +6,7 @@ import { observatoriesUrl, type Observatory } from '../lib/api'
 import { playDetectionSound, subscribeToDetections } from '../lib/realtime'
 import { statusClass } from '../lib/stations'
 import { useJson } from '../lib/useJson'
+import './Leaflet.css'
 import './Map.css'
 import { Icon, Notice } from './ui'
 

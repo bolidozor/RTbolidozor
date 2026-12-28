@@ -1,0 +1,32 @@
+:is(.map-view, .meteor-map) {
+  .leaflet-container {
+    background: var(--surface);
+    font: inherit;
+  }
+  /* OpenStreetMap has no dark tiles, so the light ones are turned over. */
+  .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(200deg) saturate(0.5) brightness(0.85) contrast(0.9);
+  }
+  .leaflet-bar a {
+    width: 44px;
+    height: 44px;
+    line-height: 44px;
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .leaflet-control-attribution {
+    background: var(--ground);
+    color: var(--muted);
+  }
+  .leaflet-tooltip {
+    padding: 1px 6px;
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: none;
+  }
+  .leaflet-tooltip::before {
+    display: none;
+  }
+}

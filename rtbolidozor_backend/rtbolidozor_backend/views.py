@@ -158,7 +158,10 @@ class MultiStationEventViewSet(APIView):
                 multibolid=OuterRef('pk')).exclude(grade='candidate')))
         if id_param:
             # Stara adresa vede na multibolid, se kterym se spojila; zruseny se vraci se svym stavem
-            events = events.filter(id=self.current_id(id_param))
+            try:
+                events = events.filter(id=self.current_id(id_param))
+            except ValidationError:     # neplatna adresa stranky, ne chyba serveru
+                events = events.none()
         else:
             events = events.exclude(status='cancelled')
         result_page = paginator.paginate_queryset(events, request)

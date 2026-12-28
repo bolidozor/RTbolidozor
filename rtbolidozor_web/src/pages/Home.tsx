@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import { previewUrl, statsUrl, type MultiStationEvent, type Page, type Stats } from '../lib/api'
+import { multibolidLink } from '../lib/meteor'
 import { formatClock, formatDate } from '../lib/time'
 import { useJson } from '../lib/useJson'
 import './Home.css'
@@ -37,7 +38,7 @@ function Latest() {
       <ul className="latest" tabIndex={0} aria-label="Latest events">
         {groups.map((group) => (
           <li key={group.id}>
-            <Link to={`/multibolid?id=${group.id}`} className="card">
+            <Link to={multibolidLink(group.id)} className="card">
               <img
                 className="recording"
                 src={previewUrl(group.events.find((event) => event.met_file)!.met_file!)}

@@ -56,7 +56,11 @@ export interface MultiStationEvent {
 export interface GmnTrajectory {
   identifier: string
   time: string
+  begin_latitude: number
+  begin_longitude: number
   begin_height: number
+  end_latitude: number
+  end_longitude: number
   end_height: number
   initial_speed: number
   length: number
@@ -70,6 +74,8 @@ export interface GmnRecording {
   event: number
   station: string
   reflection_time: string
+  /** Kilometres along the path from the start of the part seen by the cameras. */
+  distance: number
   height: number
   head_measured: boolean
   speed_ratio: number | null

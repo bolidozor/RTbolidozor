@@ -24,8 +24,17 @@ const events: MeteorEvent[] = Array.from({ length: 40 }, (_, i) => ({
   duration: ((i * 37) % 23) / 10,
   metadata: { note: 'Checked by hand, a long echo with two parts', doppler: { speed_km_s: 59.1, method: 'chirp' } },
 }))
+const START = Date.UTC(2026, 7, 12, 21, 22, 41)
+const heard: MeteorEvent[] = events.slice(1, 6).map((event, i) => ({
+  ...event,
+  obs_start_time: new Date(START + 1000).toISOString(),
+  corrected_start_time: new Date(START + [0, 310, 140, 985, 420][i]).toISOString(),
+  time_source: i === 3 ? 'ntp' : 'gps',
+  time_error: i === 3 ? 0.4 : 0.000003,
+  duration: [5.2, 3.1, 6.4, 4.4, 2.2][i],
+}))
 const groups = [
-  { ...group('11111111-1111-4111-8111-111111111111', events.slice(0, 5)), gmn: [gmnMatch(events.slice(0, 5), { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true } },
+  { ...group('11111111-1111-4111-8111-111111111111', heard), gmn: [gmnMatch(heard, { optical_lead: 0.12 })], metadata: { shower: 'GEM', reviewed: true } },
   group('22222222-2222-4222-8222-222222222222', events.slice(7, 9)),
   group('33333333-3333-4333-8333-333333333333', events.slice(14, 17)),
 ]
@@ -69,7 +78,10 @@ export async function mockBackend(page: Page) {
             ),
       observatories: () => observatories,
       events: () => pageOf(events),
-      multiStationEvent: () => pageOf(groups, { next: 'more' }),
+      multiStationEvent: () => {
+        const id = url.searchParams.get('id')
+        return id ? pageOf(groups.filter((group) => group.id === id)) : pageOf(groups, { next: 'more' })
+      },
       snapshots: () => {
         const [, y, mo, d, h, mi, s] = url.pathname.match(/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/)!.map(Number)
         const time = Date.UTC(y, mo - 1, d, h, mi, s)

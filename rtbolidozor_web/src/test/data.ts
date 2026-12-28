@@ -55,13 +55,14 @@ export function gmnMatch(events: MeteorEvent[], more: Partial<GmnMatch> = {}): G
   const start = Date.parse(events[0].obs_start_time)
   return {
     trajectory: {
-      identifier: '20261227101500_AbCdE', time: new Date(start).toISOString(), begin_height: 118.2, end_height: 90,
+      identifier: '20261227101500_AbCdE', time: new Date(start).toISOString(), begin_latitude: 48.061, begin_longitude: 8.572,
+      begin_height: 118.2, end_latitude: 47.48, end_longitude: 8.212, end_height: 90,
       initial_speed: 60.51, length: 76.5, shower: 'PER', magnitude: -2.72, cameras: 5,
     },
     grade: 'confirmed', stations: events.length, speed_ratio: 1.01, time_shift: 0.045, outside_optical: false,
     optical_lead: null,
     recordings: events.map((event, i) => ({
-      event: event.id, station: event.station.identifier, height: 100 - i,
+      event: event.id, station: event.station.identifier, distance: 48 + 3 * i, height: 100.5 - i,
       reflection_time: new Date(start + 400 + 250 * i).toISOString(), head_measured: i === 0,
       speed_ratio: i ? null : 1.01, time_shift: i ? null : 0.045,
       curve: Array.from({ length: 41 }, (_, k) => {
