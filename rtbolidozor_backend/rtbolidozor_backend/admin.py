@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 
 from django.contrib import admin
@@ -9,8 +10,9 @@ from django.db import models
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django_q.tasks import async_task
+from .gmn import raw_path
 from .metadata import MetadataFormField
-from .models import Announcement, Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, GmnMatch, GmnRecording, RecordingTime, TimeStatistics
+from .models import Announcement, Station, Observatory, BolidozorUser, Event, File, MultiStationEvent, Snapshot, CachedStats, ClockSegment, GmnMatch, GmnRecording, HeadMark, RecordingTime, TimeStatistics
 
 from .notifications import announcement_recipients
 from import_export.admin import ExportMixin, ImportExportModelAdmin
@@ -286,3 +288,44 @@ class RecordingTimeAdmin(admin.ModelAdmin):
     search_fields = ('name',)
     ordering = ('-start_ms',)
     raw_id_fields = ('segment',)
+
+
+class HeadMarkResource(resources.ModelResource):
+    author = fields.Field(column_name='author', attribute='author__username')
+    station = fields.Field(column_name='station', attribute='event__station_id')
+    file = fields.Field(column_name='file')
+
+    class Meta:
+        model = HeadMark
+        fields = ('id', 'event', 'station', 'file', 'author', 'kind', 'sure', 'points', 'origin', 'view', 'result', 'fits', 'created_at')
+
+    def dehydrate_file(self, mark):
+        path = raw_path(mark.event)
+        return path and os.path.basename(path)
+
+
+@admin.register(HeadMark)
+class HeadMarkAdmin(ExportMixin, admin.ModelAdmin):
+    """Znacky delaji lide na /portal/marks/, tady se jen prohlizeji, exportuji a mazou."""
+    resource_classes = [HeadMarkResource]
+    list_display = ('created_at', 'author', 'station', 'kind', 'sure', 'origin', 'status', 'fits')
+    list_filter = ('kind', 'sure', 'origin', 'fits', 'event__station')
+    list_select_related = ('author', 'event')
+    ordering = ('-created_at',)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('author', 'event__raw_file', 'event__met_file')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description='Station')
+    def station(self, mark):
+        return mark.event.station_id
+
+    @admin.display(description='Measured')
+    def status(self, mark):
+        return (mark.result or {}).get('status', '')

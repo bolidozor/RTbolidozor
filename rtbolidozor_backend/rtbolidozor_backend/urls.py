@@ -25,7 +25,7 @@ from django.views.generic import RedirectView
 from rest_framework import routers
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
-from . import accounts, portal, views
+from . import accounts, mark_pages, portal, views
 
 
 # router = routers.DefaultRouter()
@@ -51,6 +51,11 @@ portal_urls = [
     path('tasks/retry/', portal.retry, name='tasks_retry'),
     path('tasks/detail/<str:pk>/', portal.task, name='task'),
     path('tasks/log/<str:pk>/', portal.task_log, name='task_log'),
+    path('marks/', mark_pages.next_picture, name='marks'),
+    path('marks/<int:pk>/', mark_pages.mark, name='marks_event'),
+    path('marks/<int:pk>/picture/', mark_pages.picture, name='marks_picture'),
+    path('marks/result/<int:pk>/', mark_pages.result, name='marks_result'),
+    path('marks/result/<int:pk>/judge/', mark_pages.judge, name='marks_judge'),
     path('admin/', admin.site.urls),
     path('account/', accounts.home, name='account'),
     path('account/login/', RedirectView.as_view(pattern_name='account', query_string=True), name='account_login'),

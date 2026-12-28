@@ -442,3 +442,33 @@ class GmnRecording(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['match', 'event'], name='unique_gmn_recording')]
+
+
+class HeadMark(models.Model):
+    """What one person saw in the spectrogram of one recording, and what was then measured around it."""
+    KINDS = [
+        ('head', 'Head'),
+        ('trail', 'Only a trail'),
+        ('nothing', 'Nothing'),
+        ('unknown', 'Cannot tell'),
+    ]
+    ORIGINS = [
+        ('random', 'Blind, picked at random'),
+        ('disputed', 'Blind, the detector found the head at some stations only'),
+        ('chosen', 'Chosen by the person, who may have seen the report'),
+        ('corrected', 'Marked again after seeing the result'),
+    ]
+    id = models.BigAutoField(primary_key=True)
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='head_marks')
+    author = models.ForeignKey(BolidozorUser, on_delete=models.SET_NULL, null=True, editable=False, related_name='head_marks')
+    kind = models.CharField(max_length=8, choices=KINDS)
+    sure = models.BooleanField(default=True)
+    points = models.JSONField(default=list, blank=True, help_text="Two or three points of the head: [sample of the recording at 96 kHz, shift from GRAVES in Hz]")
+    origin = models.CharField(max_length=10, choices=ORIGINS, db_index=True)
+    view = models.CharField(max_length=8, blank=True, help_text="Picture in which the answer was given")
+    result = models.JSONField(null=True, blank=True, help_text="Measured in the I/Q recording around the mark")
+    fits = models.BooleanField(null=True, blank=True, help_text="Whether the measured line lies on the echo according to the author, who has seen the result")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    def __str__(self):
+        return f"{self.get_kind_display()} in event {self.event_id}"

@@ -1,0 +1,8 @@
+{% extends "portal/base.html" %}
+{% block title %}Mark heads{% endblock %}
+{% block page %}
+<h1>Nothing left to mark</h1>
+<p>{% if multibolid %}You have marked all recordings of this multibolid that can be read. <a href="{% url 'marks' %}">Mark others</a>
+{% else %}No unmarked recording was found. Try again when new multibolids come.{% endif %}</p>
+<p class="muted">You have marked {{ count }} so far.</p>
+{% endblock %}

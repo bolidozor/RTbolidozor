@@ -71,6 +71,21 @@ report, the page says so.
 2 MB loses its beginning. Logs are deleted after 30 days, or when the queue forgets the task: it keeps the last 250
 successful ones.
 
+### Marking heads by hand
+
+At `/portal/marks/` staff look at spectrograms of single recordings, say whether they see the echo of a head, only a
+trail or nothing, and draw a line along the head. The server then measures the slope in the I/Q recording around the
+line, also close to the carrier and below it, and shows the result only after the answer is saved. Nothing in the
+reports or in the detector uses the marks yet.
+
+- **What comes next:** mostly multibolids where the detector found the head at some stations only; one picture in five
+  is random. Only the random ones tell how many heads the detector misses. "Mark heads" in the table of multibolids
+  goes through one multibolid.
+- **No number:** when a line drawn over noise would be as strong, or when a steady trail fits better.
+- **Data:** each answer is one row, with why the picture was shown (`origin`). The admin exports them under Head marks.
+  Points are `[sample of the recording at 96 kHz, shift from GRAVES in Hz]`, so a new calibration of the clock does not
+  move them.
+
 ## Server
 
 `docker compose up -d --build` starts everything. Secrets are not in this public repository: they are read from
