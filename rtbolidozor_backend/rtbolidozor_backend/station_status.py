@@ -54,8 +54,9 @@ def find_station_dirs(root):
     return dirs
 
 
-def _raise(error):
-    raise error
+def _raise_unless_missing(error):
+    if not isinstance(error, FileNotFoundError):
+        raise error
 
 
 def _snapshot_files(station_dir, day):
@@ -64,10 +65,8 @@ def _snapshot_files(station_dir, day):
         kinds = [e.name for e in entries if e.is_dir()]
     for kind in kinds:
         day_dir = os.path.join(station_dir, kind, f'{day:%Y}', f'{day:%m}', f'{day:%d}')
-        if not os.path.isdir(day_dir):
-            continue
-        # Bez onerror by os.walk vypadek uloziste tise vydaval za chybejici data
-        for path, _, names in os.walk(day_dir, onerror=_raise):
+        # Chybejici den je v poradku, ale chyba uloziste se nesmi vydavat za chybejici data
+        for path, _, names in os.walk(day_dir, onerror=_raise_unless_missing):
             for name in names:
                 if name.endswith('.fits') and ('snap' in kind or 'snap' in name):
                     file_time = parse_file_time(name)
@@ -75,19 +74,13 @@ def _snapshot_files(station_dir, day):
                         yield file_time, os.path.join(path, name)
 
 
-def scan_recent_files(station_dirs, now):
-    """Zkontroluje posledni snimky stanice, ne starsi nez ACTIVE_LIMIT."""
-    oldest = now - ACTIVE_LIMIT
-    files = []
-    for station_dir in station_dirs:
-        for day in {oldest.date(), now.date()}:
-            files.extend(f for f in _snapshot_files(station_dir, day)
-                         if oldest < f[0] <= now + MAX_CLOCK_SKEW)
-    files.sort(reverse=True)
-
+def _check_newest(files):
+    """Zkontroluje nejnovejsich SAMPLE_SIZE souboru, ktere uz jsou cele nahrane."""
     total = broken = 0
     newest_valid = None
-    for file_time, path in files[:SAMPLE_SIZE]:
+    for file_time, path in sorted(files, reverse=True):
+        if total == SAMPLE_SIZE:
+            break
         try:
             info = os.stat(path)
         except FileNotFoundError:
@@ -100,6 +93,35 @@ def scan_recent_files(station_dirs, now):
             broken += 1
         total += 1
     return RecentFiles(total, broken, newest_valid)
+
+
+def scan_recent_files(station_dirs, now):
+    """Zkontroluje posledni snimky stanice, ne starsi nez ACTIVE_LIMIT."""
+    oldest = now - ACTIVE_LIMIT
+    return _check_newest(
+        f for station_dir in station_dirs
+        for day in {oldest.date(), now.date()}
+        for f in _snapshot_files(station_dir, day)
+        if oldest < f[0] <= now + MAX_CLOCK_SKEW)
+
+
+def find_older_valid(station_dirs, since, now):
+    """Posledni platny snimek z INACTIVE_LIMIT, ktery je novejsi nez since.
+
+    Potrebne, kdyz se data behem vypadku serveru nezaindexovala. Z kazdeho dne
+    se kontroluje jen SAMPLE_SIZE nejnovejsich souboru.
+    """
+    oldest = max(since, now - INACTIVE_LIMIT)
+    day = (now - ACTIVE_LIMIT).date()
+    while day >= oldest.date():
+        newest = _check_newest(
+            f for station_dir in station_dirs
+            for f in _snapshot_files(station_dir, day)
+            if oldest < f[0] <= now - ACTIVE_LIMIT).newest_valid
+        if newest:
+            return newest
+        day -= timedelta(days=1)
+    return None
 
 
 def decide_status(status, last_active, recent, now):
@@ -140,6 +162,10 @@ def update_station(station, station_dirs, now):
         # last_active jeste nikdo nevyplnil, jednou se dohleda v databazi
         newest = Snapshot.objects.filter(station=station, timestamp__lte=now).aggregate(t=Max('timestamp'))['t']
         mark_active(station.pk, newest)
+        station.refresh_from_db(fields=['last_active'])
+
+    if station.last_active <= now - ACTIVE_LIMIT:
+        mark_active(station.pk, find_older_valid(station_dirs, station.last_active, now))
         station.refresh_from_db(fields=['last_active'])
 
     new_status = decide_status(station.status, station.last_active, recent, now)

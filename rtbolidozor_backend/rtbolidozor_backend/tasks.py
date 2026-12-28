@@ -132,8 +132,9 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                 osnap.timestamp = datetime.strptime(d, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)                            
                                 
                                 osnap.save()
-                                if newest_snapshot is None or osnap.timestamp > newest_snapshot:
-                                    newest_snapshot = osnap.timestamp
+                                # Cas z nazvu souboru, stejne jako v station_status; DATE v hlavicce muze byt chybny
+                                if newest_snapshot is None or datetime_obj > newest_snapshot:
+                                    newest_snapshot = datetime_obj
 
                                 ofile.indexed = True
                                 ofile.save()
