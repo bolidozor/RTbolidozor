@@ -47,7 +47,6 @@ HEAD_OVER_NOISE = 1.5
 SPEED_TOLERANCE = 0.05
 
 RECENT_NIGHTS = 7
-FINAL_AFTER = 30                        # [dny] GMN drahy jeste nejakou dobu zpresnuje
 CHANCE_SHIFTS = (-26, -19, -13, -8, -5, 5, 8, 13, 19, 26)   # [min]
 NIGHTS_KEY = 'gmn_nights'
 DEFAULT_ALTITUDE = 400.0
@@ -141,39 +140,47 @@ def _stored_at(path):
 
 
 def list_daily_files(max_age=0):
-    """{datum: [jmena souboru]} z vypisu adresare, i z ulozeneho, kdyz neni starsi nez max_age sekund."""
+    """{datum: [(jmeno souboru, kdy ho GMN zmenila)]} z vypisu adresare, i z ulozeneho do stari max_age sekund."""
     path = os.path.join(CACHE_DIR, 'listing.html')
     fresh = time.time() - _stored_at(path) >= max_age
     text = _fetch(DAILY_URL) if fresh else _stored(path)
     files = defaultdict(set)
-    for name, day in re.findall(r'href="(traj_summary_(\d{8})_solrange_[\d.\-]+\.txt)"', text):
-        files[datetime.strptime(day, '%Y%m%d').date()].add(name)
+    for name, day, changed in re.findall(
+            r'href="(traj_summary_(\d{8})_solrange_[\d.\-]+\.txt)"(?:>[^<]*</a>\s+(\d\d-\w{3}-\d{4} \d\d:\d\d))?', text):
+        files[datetime.strptime(day, '%Y%m%d').date()].add((name, changed))
     if files and fresh:
         _store(path, text.encode())
     return {day: sorted(names) for day, names in files.items()}
 
 
-def _daily_file(name, day):
-    """Obsah denniho souboru. Ulozeny az FINAL_AFTER dni po sve noci se uz nemeni, na ten se GMN nepta."""
+def _daily_file(name, changed):
+    """Obsah denniho souboru. Kdyz ma ulozeny stejny cas zmeny jako ve vypisu, na GMN se nepta."""
     path = os.path.join(CACHE_DIR, name)
-    final = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=FINAL_AFTER)
-    if _stored_at(path) >= final.timestamp():
+    try:
+        stored = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
+    except FileNotFoundError:
+        stored = None
+    if stored and f'{stored:%d-%b-%Y %H:%M}' == changed:
         return _stored(path)
     return _fetch(DAILY_URL + name, path)
 
 
-def load_night(night, files):
-    """Drahy od poledne dne night do dalsiho poledne UTC.
+def _night_files(night, files):
+    """[(jmeno, kdy se zmenil)] souboru, ve kterych muze byt noc.
 
     Soubory jsou delene podle delky Slunce, takze noc muze zasahovat i do sousednich.
     """
+    return [file for offset in (-1, 0, 1, 2) for file in files.get(night + timedelta(days=offset), ())]
+
+
+def load_night(night, files):
+    """Drahy od poledne dne night do dalsiho poledne UTC."""
     start = datetime(night.year, night.month, night.day, 12, tzinfo=timezone.utc)
     trajectories = {}
-    for day in (night + timedelta(days=offset) for offset in (-1, 0, 1, 2)):
-        for name in files.get(day, ()):
-            for t in parse_summary(_daily_file(name, day).splitlines()):
-                if start.timestamp() <= t.time < start.timestamp() + 86400:
-                    trajectories[t.identifier] = t
+    for name, changed in _night_files(night, files):
+        for t in parse_summary(_daily_file(name, changed).splitlines()):
+            if start.timestamp() <= t.time < start.timestamp() + 86400:
+                trajectories[t.identifier] = t
     return without_duplicates(trajectories.values())
 
 
@@ -297,8 +304,15 @@ def save_match(trajectory, reflections, found, places):
         pk__in=[pk for pk, _ in found.values()]).select_related('met_file', 'raw_file').defer('metadata')}
     multibolid = _find_multibolid([e.pk for e in events.values()])
     inputs = _fingerprint(trajectory, events.values())
-    old = GmnMatch.objects.filter(pk=trajectory.identifier).first()
+    info = {name: trajectory.info[name] for name in (
+        'shower', 'magnitude', 'duration', 'cameras', 'convergence', 'fit_error')}
+    old = GmnMatch.objects.filter(pk=trajectory.identifier).select_related('trajectory').first()
     if old and old.inputs == inputs:
+        # Zarazeni k roji nebo jasnost muze GMN zmenit i bez zmeny drahy
+        if any(getattr(old.trajectory, name) != value for name, value in info.items()):
+            for name, value in info.items():
+                setattr(old.trajectory, name, value)
+            old.trajectory.save()
         if old.multibolid_id != multibolid:
             old.multibolid_id = multibolid
             old.save()
@@ -310,7 +324,6 @@ def save_match(trajectory, reflections, found, places):
     outside = is_outside(trajectory, used)
     first = min(r.distance for r in used)
     result = grade(len(events), outside, [h.ratio for h in measured])
-    info = trajectory.info
     with transaction.atomic():
         row, _ = GmnTrajectory.objects.update_or_create(identifier=trajectory.identifier, defaults={
             'time': _to_datetime(trajectory.time),
@@ -318,9 +331,7 @@ def save_match(trajectory, reflections, found, places):
             'begin_height': trajectory.begin_height, 'end_latitude': trajectory.end_latitude,
             'end_longitude': trajectory.end_longitude, 'end_height': trajectory.end_height,
             'initial_speed': trajectory.initial_speed, 'average_speed': trajectory.average_speed,
-            'length': trajectory.length, 'shower': info['shower'], 'magnitude': info['magnitude'],
-            'duration': info['duration'], 'cameras': info['cameras'], 'convergence': info['convergence'],
-            'fit_error': info['fit_error']})
+            'length': trajectory.length, **info})
         match, _ = GmnMatch.objects.update_or_create(trajectory=row, defaults={
             'multibolid_id': multibolid, 'grade': result, 'stations': len(events),
             'speed_ratio': measured[0].ratio if measured else None,
@@ -397,8 +408,8 @@ def match_night(night, trajectories, places=None):
 
 # --- ktere noci pocitat ----------------------------------------------------------------
 
-def nights_to_match(now, done):
-    """Poslednich 7 noci, noci po 30 dnech a noci, kde se od posledniho parovani zmenily multibolidy."""
+def nights_to_match(now, done, files):
+    """Poslednich 7 noci a starsi, kde se od posledniho parovani zmenily multibolidy nebo soubory GMN."""
     today = (now - timedelta(hours=12)).date()
     nights = [today - timedelta(days=i) for i in range(RECENT_NIGHTS)]
     oldest = today - timedelta(days=RECENT_NIGHTS)
@@ -412,10 +423,13 @@ def nights_to_match(now, done):
              if f'{night}' not in done or at > datetime.fromisoformat(done[f'{night}']['checked_at'])}
     for name, row in done.items():
         night = datetime.strptime(name, '%Y-%m-%d').date()
-        checked = datetime.fromisoformat(row['checked_at']).date()
-        if (today - night).days >= FINAL_AFTER > (checked - night).days:
+        if night < nights[-1] and row.get('files') != _file_times(night, files):
             older.add(night)
     return nights + sorted(older - set(nights), reverse=True)
+
+
+def _file_times(night, files):
+    return [changed for _, changed in _night_files(night, files)]
 
 
 def _save_night(night, counts, now):
@@ -442,7 +456,7 @@ def match_recent(budget=2400, now=None, since=None, count=None, lock=_no_lock, l
     files, places, results = list_daily_files(listing_age), receivers(), {}
     if not files:
         raise RuntimeError('Ve vypisu GMN nejsou zadne denni soubory')
-    nights = nights_to_match(now, row.data)
+    nights = nights_to_match(now, row.data, files)
     if since:
         nights = [nights[0] - timedelta(days=i) for i in range((nights[0] - since).days + 1)]
         if count:
@@ -462,7 +476,7 @@ def match_recent(budget=2400, now=None, since=None, count=None, lock=_no_lock, l
                 continue
             counts = match_night(night, trajectories, places) if trajectories else {'trajectories': 0}
             results[f'{night}'] = counts
-            _save_night(night, counts, now)
+            _save_night(night, {**counts, 'files': _file_times(night, files)}, now)
         print(f'GMN {night}: {counts}', flush=True)
     clean_cache()
     return results

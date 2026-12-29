@@ -124,27 +124,24 @@ class DownloadTest(SimpleTestCase):
         self.assertEqual(self.times(), [0, gmn.REQUEST_GAP, 2 * gmn.REQUEST_GAP])
 
     def test_listing_is_used_again(self):
-        page = f'<a href="{self.NAME}">x</a>'
+        page = f'<a href="{self.NAME}">{self.NAME}</a>     27-Dec-2026 14:48     13M\n<a href="traj_summary_yesterday.txt">x</a>'
         self.answers = [(200, {}, 'vypadek'), (200, {}, page), (200, {}, page)]
         with patch.object(gmn, '_stored_at', return_value=0):
             self.assertEqual(gmn.list_daily_files(3600), {})      # prazdny vypis se neulozi
         with patch.object(gmn, '_stored_at', return_value=0):
             files = gmn.list_daily_files(3600)
-        self.assertEqual(files, {date(2026, 8, 12): [self.NAME]})
+        self.assertEqual(files, {date(2026, 8, 12): [(self.NAME, '27-Dec-2026 14:48')]})
         with patch.object(gmn, '_stored_at', return_value=self.now - 60):
             self.assertEqual(gmn.list_daily_files(3600), files)
             self.assertEqual(len(self.asked), 2)
             gmn.list_daily_files()
         self.assertEqual(len(self.asked), 3)
 
-    def test_final_file_is_not_asked_for_again(self):
-        day = date(2026, 8, 12)
-        noon = datetime(2026, 8, 12, tzinfo=timezone.utc).timestamp()
-        self.answers = [(200, {'Last-Modified': 'Thu, 13 Aug 2026 10:00:00 GMT'}, 'drahy'), (304, {}, '')]
-        self.assertEqual(gmn._daily_file(self.NAME, day), 'drahy')
-        for stored, count in ((noon + 40 * 86400, 1), (noon + 5 * 86400, 2)):     # ulozeny brzy se jeste muze zmenit
-            with patch.object(gmn, '_stored_at', return_value=stored):
-                self.assertEqual(gmn._daily_file(self.NAME, day), 'drahy')
+    def test_unchanged_file_is_not_asked_for_again(self):
+        self.answers = [(200, {'Last-Modified': 'Thu, 13 Aug 2026 10:00:20 GMT'}, 'drahy'), (304, {}, ''), (200, {}, 'nove')]
+        for changed, text, count in (('13-Aug-2026 10:00', 'drahy', 1), ('13-Aug-2026 10:00', 'drahy', 1), ('', 'drahy', 2),
+                                     ('27-Dec-2026 14:48', 'nove', 3)):
+            self.assertEqual(gmn._daily_file(self.NAME, changed), text)
             self.assertEqual(len(self.asked), count)
 
 
@@ -340,16 +337,53 @@ class MatchTest(TestCase):
 
     def test_nights(self):
         now = datetime(2026, 9, 20, 9, tzinfo=timezone.utc)
+        files = {date(2026, 8, 12): [('a', '1')], date(2026, 8, 13): [('b', '1')], date(2026, 8, 16): [('c', '1')]}
         checked = {'checked_at': '2026-08-13T00:00:00+00:00'}
-        done = {'2026-08-12': checked, '2026-08-13': {'checked_at': '2026-09-15T00:00:00+00:00'}}
+        # 12. srpna se soubor zmenil, 13. srpna ne a 14. srpna pribyl dalsi
+        done = {'2026-08-12': {**checked, 'files': ['1', '0']}, '2026-08-13': {**checked, 'files': ['1', '1']},
+                '2026-08-14': {**checked, 'files': ['1']}}
         event = MultiStationEvent.objects.create(timestamp=datetime(2026, 9, 1, 2, tzinfo=timezone.utc), changed_at=now)
-        nights = gmn.nights_to_match(now, done)
-        self.assertEqual(nights, [date(2026, 9, 19) - timedelta(days=i) for i in range(7)] + [date(2026, 8, 31), NIGHT])
-        done['2026-08-31'] = {'checked_at': now.isoformat()}
-        self.assertNotIn(date(2026, 8, 31), gmn.nights_to_match(now, done))
+        nights = gmn.nights_to_match(now, done, files)
+        self.assertEqual(nights, [date(2026, 9, 19) - timedelta(days=i) for i in range(7)] + [date(2026, 8, 31), date(2026, 8, 14), NIGHT])
+        done['2026-08-31'] = {'checked_at': now.isoformat(), 'files': []}
+        self.assertNotIn(date(2026, 8, 31), gmn.nights_to_match(now, done, files))
         event.changed_at = now + timedelta(hours=1)
         event.save()
-        self.assertIn(date(2026, 8, 31), gmn.nights_to_match(now, done))
+        self.assertIn(date(2026, 8, 31), gmn.nights_to_match(now, done, files))
+
+    def test_later_changes_of_an_old_night(self):
+        t = trajectory()
+        for station in ('DDMTREBIC-R4', 'JHSPILKA-R1', 'FLZ-R0'):
+            self.recording(station, t)
+        name = 'traj_summary_20260812_solrange_139.0-140.0.txt'
+
+        def run(changed, *rows):
+            pages = {gmn.DAILY_URL: f'<a href="{name}">{name}</a>   {changed}   1M', gmn.DAILY_URL + name: '\n'.join(rows)}
+            with patch('rtbolidozor_backend.gmn._fetch', side_effect=lambda url, path=None: pages[url]), \
+                    tempfile.TemporaryDirectory() as folder, patch.object(gmn, 'CACHE_DIR', folder):
+                return gmn.match_recent(now=now)
+        now = T0 + timedelta(hours=12)
+        run('13-Aug-2026 07:00', row())
+        now = T0 + timedelta(days=100)
+        MultiStationEvent.objects.update(changed_at=T0)
+        self.assertNotIn('2026-08-12', run('13-Aug-2026 07:00', row(shower='SDA')))
+
+        with patch.object(gmn, '_measure') as measure:
+            self.assertIn('2026-08-12', run('27-Nov-2026 14:48', row(shower='SDA', cameras=7)))
+        measure.assert_not_called()
+        match = GmnMatch.objects.get()
+        self.assertEqual((match.trajectory.shower, match.trajectory.cameras), ('SDA', 7))
+
+        MultiStationEvent.objects.update(changed_at=T0)
+        inputs, multibolid = match.inputs, match.multibolid
+        run('28-Nov-2026 14:48', row(speed=59.0))
+        match = GmnMatch.objects.get()
+        self.assertEqual((match.trajectory.initial_speed, match.multibolid), (59.0, multibolid))
+        self.assertNotEqual(match.inputs, inputs)
+
+        # Drahu GMN zrusila a zustala jina, kterou nikdo z nas neslysel
+        run('29-Nov-2026 14:48', row(identifier='B', when=T0 + timedelta(hours=1)))
+        self.assertFalse(GmnMatch.objects.exists() or GmnTrajectory.objects.exists())
 
     def test_download_and_outage(self):
         t = trajectory()

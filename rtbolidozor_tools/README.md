@@ -106,8 +106,9 @@ začátkem a 20 km za koncem, ve výšce 60 až 140 km. V nahrávce pak změří
 | `probable` | aspoň tři stanice, rychlost změřit nejde; mimo dráhu viděnou kamerami aspoň čtyři |
 | `candidate` | ostatní: jen dvě stanice, jiná rychlost, nebo tři stanice mimo dráhu viděnou kamerami |
 
-Páruje se jen se zkalibrovanými nahrávkami. Počítá se posledních 7 nocí, noc po 30 dnech ještě jednou
-a noci, ve kterých se změnily multibolidy. Jeden běh trvá nejvýš asi 40 minut, zbytek počká na další.
+Páruje se jen se zkalibrovanými nahrávkami. Počítá se posledních 7 nocí a starší už
+spárované noci, ve kterých se změnily multibolidy nebo soubory GMN; to druhé se pozná podle času změny
+ve výpisu adresáře. GMN přidává dráhy, mění je i jejich roj a některé ruší, a všechno se promítne i u nás. Jeden běh trvá nejvýš asi 40 minut, zbytek počká na další.
 Počty shod i odhad náhodných jsou pro každou noc v `CachedStats` pod klíčem `gmn_nights`.
 
 Nadmořská výška stanice se zadává v administraci u observatoře, jinak se počítá se 400 m.
