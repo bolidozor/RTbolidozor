@@ -108,6 +108,42 @@ test('a recording in the table opens its picture inside the window', async ({ pa
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/popup-${test.info().project.name}.png` })
 })
 
+test('the globe loads only when it is on the screen and turns', async ({ page }) => {
+  const loaded: string[] = []
+  page.on('request', (request) => request.url().includes('/assets/Globe-') && request.url().endsWith('.js') && loaded.push(request.url()))
+  await page.goto('/multibolid/11111111-1111-4111-8111-111111111111')
+  await expect(page.getByRole('region', { name: 'Report' })).toBeAttached()
+  const globe = page.getByRole('region', { name: 'Globe' })
+  await expect(globe).toBeAttached()
+  expect(loaded).toEqual([])
+
+  await globe.scrollIntoViewIfNeeded()
+  const view = globe.getByRole('group', { name: 'Globe with the meteor and the stations' })
+  await expect(view.locator('canvas')).toBeVisible()
+  expect(loaded).toHaveLength(1)
+  const label = view.getByText('GRAVES')
+  await expect(label).toBeVisible()
+  const look = async (act: () => Promise<void>) => {
+    const before = await label.boundingBox()
+    await act()
+    await expect.poll(() => label.boundingBox()).not.toEqual(before)
+  }
+  await look(() => view.press('ArrowRight'))
+  await look(() => globe.getByRole('button', { name: 'Meteor' }).click())
+  await look(() => globe.getByRole('button', { name: 'Closer' }).click())
+  await look(() => globe.getByRole('button', { name: 'Overview' }).click())
+  await globe.getByRole('button', { name: /^9\d\d ± / }).first().click()
+  const { violations } = await new AxeBuilder({ page }).include('.globe').withTags(['wcag2a', 'wcag2aa']).analyze()
+  expect(violations.map((v) => v.id)).toEqual([])
+  // The wheel over the globe scrolls the page
+  if (!test.info().project.use.hasTouch) {
+    await view.hover()
+    const top = await page.evaluate(() => scrollY)
+    await page.mouse.wheel(0, 200)
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(top)
+  }
+})
+
 test('dragging in a picture of the report zooms all of them', async ({ page }) => {
   await page.goto('/multibolid/11111111-1111-4111-8111-111111111111')
   const picture = page.getByRole('img', { name: /^All methods/ }).first()

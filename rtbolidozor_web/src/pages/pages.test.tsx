@@ -362,6 +362,28 @@ describe('page of a multi-station event', () => {
     expect(first).toHaveTextContent('Speed from the echo61.1 km/s')
   })
 
+  it('has a globe only with a camera path or measured distances', async () => {
+    const heard = [a, b]
+    mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: meteorReport(heard) })
+    const { unmount } = renderApp('/multibolid/abc')
+    await screen.findByRole('region', { name: 'Report' })
+    expect(screen.queryByRole('region', { name: 'Globe' })).not.toBeInTheDocument()
+    unmount()
+
+    mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: meteorReport(heard), [MARKS_URL]: reportMarks(heard) })
+    renderApp('/multibolid/abc')
+    const globe = within(await screen.findByRole('region', { name: 'Globe' }))
+    expect(globe.getByText(/No camera path belongs/)).toBeInTheDocument()
+    expect(globe.getByText('Without a measured distance: Station BBB-R1.')).toBeInTheDocument()
+    const buttons = within(globe.getByRole('group', { name: 'Ellipsoids of Station AAA-R1' })).getAllByRole('button')
+    const pressed = () => buttons.map((button) => button.getAttribute('aria-pressed'))
+    expect(buttons[0]).toHaveTextContent('857 ± 4 km')
+    expect(pressed()).toEqual(['true', 'false'])
+    await userEvent.click(buttons[1])
+    await userEvent.click(buttons[0])
+    expect(pressed()).toEqual(['false', 'true'])
+  })
+
   it('draws the report, with speeds only when cameras saw the meteor', async () => {
     const heard = [a, b, event(3, '2026-12-27T10:15:09Z', station('CCC-R1'))]
     mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: meteorReport(heard) })

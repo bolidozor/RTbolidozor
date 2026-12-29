@@ -184,3 +184,9 @@ export function ticks(low: number, high: number, count: number): number[] {
 export function formatSlope({ slope, error }: Measurement): string {
   return `${(slope / 1000).toFixed(2)} ± ${Math.max(error / 1000, 0.01).toFixed(2)}`
 }
+
+/** Address of another file of the same report, with the same version. */
+export function reportFile(url: string, name: string): string {
+  const [address, query] = url.split('?')
+  return address.slice(0, address.lastIndexOf('/') + 1) + name + (query ? `?${query}` : '')
+}

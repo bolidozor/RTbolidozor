@@ -5,6 +5,7 @@ import { formatError, multibolidLink, OTHER_COLOR, reflectionOf, sites, stationC
 import { formatClock, formatDateTime, formatPreciseClock, parseUtc, toSeconds } from '../lib/time'
 import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
+import GlobeCard from './GlobeCard'
 import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
 import ProcessAgain from './ProcessAgain'
@@ -165,6 +166,7 @@ function Detail({ group, onProcessed }: { group: MultiStationEvent; onProcessed:
             </p>
           </section>
         )}
+        {observatories && <GlobeCard sites={places} colors={colors} match={main} report={group.report} />}
         {group.report ? (
           <Report url={group.report} group={group} colors={colors} names={names} match={main} />
         ) : main ? (
