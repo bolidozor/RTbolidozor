@@ -428,23 +428,23 @@ def lock_key(multibolid):
     return int.from_bytes(multibolid.pk.bytes[:8], 'big', signed=True)
 
 
-def make(multibolid):
-    """Vyrobi balicek, kdyz chybi nebo se zmenily jeho vstupy.
+def make(multibolid, force=False):
+    """Vyrobi balicek, kdyz chybi nebo se zmenily jeho vstupy; s force vzdycky.
 
     Vraci, jestli ho vyrobila, nebo None, kdyz ho prave dela jiny proces.
     """
     with _lock(lock_key(multibolid)) as acquired:
-        return _make(multibolid) if acquired else None
+        return _make(multibolid, force) if acquired else None
 
 
-def _make(multibolid):
+def _make(multibolid, force=False):
     events, match = _events(multibolid), _match(multibolid)
     timings = _timings(events)
     target = os.path.join(REPORTS_DIR, directory(multibolid))
     report = os.path.join(target, 'report.json')
     try:
         with open(report, encoding='utf-8') as f:
-            if json.load(f)['inputs'] == _fingerprint(multibolid, events, timings, match):
+            if not force and json.load(f)['inputs'] == _fingerprint(multibolid, events, timings, match):
                 os.utime(report)        # zkontrolovany, viz _waiting
                 return False
     except (OSError, ValueError, KeyError):

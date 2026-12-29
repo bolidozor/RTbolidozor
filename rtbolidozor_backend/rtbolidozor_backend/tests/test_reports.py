@@ -171,6 +171,7 @@ class PackageTest(Storage, TestCase):
         RecordingTime.objects.filter(station='CCC-R1').update(samples=3 * 96000)
         self.assertTrue(reports.make(multibolid))
         self.assertFalse(reports.make(multibolid))      # nic se nezmenilo
+        self.assertTrue(reports.make(multibolid, force=True))
 
         content = self.read(multibolid)
         self.assertEqual(content['zero'], '2026-12-12T00:54:42+00:00')
