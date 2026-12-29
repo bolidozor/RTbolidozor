@@ -98,3 +98,19 @@ export function shifts({ stations }: ReportMarks): { reference: StationMarks | n
 
 /** Kilometres that light flies in a millisecond. */
 export const KM_PER_MS = 299.792458
+
+// GRAVES switches this much after the grid, in ms, found by comparing 21 delays with paths seen by cameras
+export const LAG = 0.046
+const LAG_ERROR = 0.004
+
+/** How far the signal flew from GRAVES over the meteor to the station. Null where the clock is not exact enough. */
+export function pathLength({ gps }: StationMarks, { delay, error }: Switch): { km: number; error: number } | null {
+  return gps ? { km: (delay - LAG) * KM_PER_MS, error: Math.hypot(error, LAG_ERROR) * KM_PER_MS } : null
+}
+
+export function formatLength(station: StationMarks, one: Switch): string | null {
+  const length = pathLength(station, one)
+  if (!length) return null
+  // An uncertain switch can be off by more than its error
+  return one.trusted ? `${length.km.toFixed(0)} ± ${Math.ceil(length.error)} km` : `${length.km.toFixed(0)} km ?`
+}

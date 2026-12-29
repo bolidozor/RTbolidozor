@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import type { GmnMatch } from '../lib/api'
 import { OTHER_COLOR } from '../lib/meteor'
 import {
-  KM_PER_MS, shifts, switchLines, type ReportMarks, type StationMarks, type Switch,
+  formatLength, KM_PER_MS, LAG, pathLength, shifts, switchLines, type ReportMarks, type StationMarks, type Switch,
 } from '../lib/marks'
 import type { Extent, MeteorReport } from '../lib/report'
 import DopplerPlot, { type Scale, type Zoom } from './DopplerPlot'
@@ -44,8 +45,11 @@ export function MarkLines({ marks, station, extent, scale, switches, receiver, l
             <g key={time} className={kind}>
               <path d={line} />
               {labels && measured && (
-                <text x={at + (left ? -6 : 6)} y={top + (i % 2 ? 46 : 28)} textAnchor={left ? 'end' : 'start'}>
+                <text x={at + (left ? -6 : 6)} y={top + (i % 2 ? 62 : 28)} textAnchor={left ? 'end' : 'start'}>
                   {delayText(measured)}
+                  <tspan x={at + (left ? -6 : 6)} dy="15">
+                    {formatLength(station, measured) ?? 'own clock'}
+                  </tspan>
                 </text>
               )}
             </g>
@@ -87,7 +91,13 @@ function Key({ marks }: { marks: ReportMarks }) {
 }
 
 /** Delays of the switches at all stations on one scale, with their mutual shifts. */
-function Shifts({ marks, zero, colors }: { marks: ReportMarks; zero: string; colors: Record<string, string> }) {
+function Shifts({ marks, zero, colors, expected }: {
+  marks: ReportMarks
+  zero: string
+  colors: Record<string, string>
+  /** Lengths of the signal path by the cameras in km, by event. */
+  expected: Map<number, number>
+}) {
   const { reference, shifts: found } = shifts(marks)
   const others = marks.stations.filter((station) => !found.some((shift) => shift.station === station))
   if (!reference) {
@@ -137,6 +147,7 @@ function Shifts({ marks, zero, colors }: { marks: ReportMarks; zero: string; col
           <thead>
             <tr>
               <th>Station</th>
+              {expected.size > 0 && <th>Path by GMN</th>}
               {grids.map((grid) => (
                 <th key={grid}>{clock(grid)}</th>
               ))}
@@ -149,9 +160,20 @@ function Shifts({ marks, zero, colors }: { marks: ReportMarks; zero: string; col
                   {station.name}
                   {!station.gps && ', not GPS'}
                 </td>
+                {expected.size > 0 && <td>{expected.get(station.event)?.toFixed(0).concat(' km') ?? '—'}</td>}
                 {grids.map((grid) => {
                   const other = station.switches.find((one) => one.grid === grid)
-                  return <td key={grid}>{other ? delayText(other) : '—'}</td>
+                  const length = other && pathLength(station, other)
+                  const byCameras = expected.get(station.event)
+                  return (
+                    <td key={grid}>
+                      {other ? delayText(other) : '—'}
+                      {length && <div>{formatLength(station, other)}</div>}
+                      {length && byCameras !== undefined && (
+                        <div className="muted">{signed(Math.round(length.km - byCameras), 0)} km from GMN</div>
+                      )}
+                    </td>
+                  )
                 })}
               </tr>
             ))}
@@ -165,13 +187,14 @@ function Shifts({ marks, zero, colors }: { marks: ReportMarks; zero: string; col
 interface Props {
   report: MeteorReport
   marks: ReportMarks
+  match?: GmnMatch
   folder: string
   version: string
   colors: Record<string, string>
 }
 
 /** When the switches of the GRAVES beam arrived at the stations, with pictures of all recordings under each other. */
-export default function Marks({ report, marks, folder, version, colors }: Props) {
+export default function Marks({ report, marks, match, folder, version, colors }: Props) {
   const [zoom, setZoom] = useState(WHOLE)
   const [receiver, setReceiver] = useState(true)
   const shown = marks.stations.filter((station) => station.picture !== null)
@@ -182,6 +205,9 @@ export default function Marks({ report, marks, folder, version, colors }: Props)
     low: shown[0].picture!.low,
     high: shown[0].picture!.high,
   }
+  const expected = new Map(
+    (match?.recordings ?? []).flatMap((one) => (one.signal_path == null ? [] : [[one.event, one.signal_path] as [number, number]])),
+  )
   const late = marks.stations.filter((station) => station.late !== null)
   const loose = marks.stations.filter((station) => !station.gps && station.late === null)
   return (
@@ -189,13 +215,19 @@ export default function Marks({ report, marks, folder, version, colors }: Props)
       <h3>Switches of the GRAVES beam</h3>
       <p className="muted">
         GRAVES turns its beam every {marks.period} s of UTC and the echo jumps at that moment. The jump arrives later by the time
-        the signal flies from GRAVES to the meteor and to the station, so differences between stations are differences of these
-        paths.
+        the signal flies from GRAVES to the meteor and to the station, so it gives the length of this path, not of the path of the
+        meteor.
         {late.map((station) => ` The clock of ${station.name} was ${Math.abs(station.late!).toFixed(1)} ms ${station.late! < 0 ? 'early' : 'late'}.`)}
         {loose.length > 0 &&
           ` Without GPS time, so not comparable here: ${loose.map((station) => station.name).join(', ')}.`}
       </p>
-      <Shifts marks={marks} zero={report.zero} colors={colors} />
+      <Shifts marks={marks} zero={report.zero} colors={colors} expected={expected} />
+      <p className="muted">
+        The path goes from GRAVES to the reflection point and to the station. By radio it is the delay without {LAG} ms, by which
+        GRAVES switches after the whole {marks.period} s. That value was found by comparing with GMN paths of August 2026
+        {expected.size > 0 && ', so the average difference from GMN is partly zero by construction'}; the radio alone gives 0.075 ms,
+        which makes every path 9 km shorter.
+      </p>
       <div className="layers">
         <button type="button" aria-pressed={receiver} onClick={() => setReceiver(!receiver)}>
           Marks of the receivers

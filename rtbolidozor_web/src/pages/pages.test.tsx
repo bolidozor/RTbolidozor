@@ -460,7 +460,9 @@ describe('page of a multi-station event', () => {
     expect(section.getByText('+0.200 ± 0.017 ms, path +60 km').closest('li')).toHaveTextContent('Station CCC-R1')
     expect(section.getByText(/not comparable here: Station BBB-R1/)).toBeInTheDocument()
     expect(section.getByRole('columnheader', { name: '00:54:41.6' })).toBeInTheDocument()
-    expect(section.getByRole('row', { name: /CCC-R1/ })).toHaveTextContent('+3.106 ms+3.122 ms')
+    expect(section.getByRole('row', { name: /CCC-R1/ })).toHaveTextContent('+3.106 ms917 ± 4 km+3.122 ms922 ± 4 km')
+
+    expect(section.queryByRole('columnheader', { name: 'Path by GMN' })).not.toBeInTheDocument()
 
     const picture = section.getByRole('img', { name: 'Whole recording, Station AAA-R1' })
     expect(picture.querySelector('image')).toHaveAttribute('href', '/storage/multibolids/2026/12/abc/AAA-R1_whole.webp?v=1')
@@ -473,6 +475,20 @@ describe('page of a multi-station event', () => {
     expect(head.querySelectorAll('.switch')).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'GRAVES switches' }))
     expect(head.querySelectorAll('.switch')).toHaveLength(0)
+  })
+
+  it('compares the length of the signal path with the cameras', async () => {
+    const heard = [a, b, event(3, '2026-12-27T10:15:09Z', station('CCC-R1'))]
+    mockApi({
+      ...answer({ report: REPORT_URL, gmn: [gmnMatch(heard)] }), [REPORT_URL]: meteorReport(heard, true), [MARKS_URL]: reportMarks(heard),
+    })
+    renderApp('/multibolid/abc')
+    const section = within(await screen.findByRole('region', { name: 'Switches of the GRAVES beam' }))
+    expect(section.getByRole('columnheader', { name: 'Path by GMN' })).toBeInTheDocument()
+    expect(section.getByRole('row', { name: /CCC-R1/ })).toHaveTextContent(
+      '960 km+3.106 ms917 ± 4 km−43 km from GMN+3.122 ms922 ± 4 km−38 km from GMN',
+    )
+    expect(section.getByRole('row', { name: /BBB-R1/ })).toHaveTextContent('930 km——')
   })
 
   it('draws only the expected shift until the report is made or when it cannot be loaded', async () => {

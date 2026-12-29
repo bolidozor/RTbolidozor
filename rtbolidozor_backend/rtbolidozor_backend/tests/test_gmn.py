@@ -14,7 +14,7 @@ from rtbolidozor_backend import gmn, multibolids
 from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET
 from rtbolidozor_backend.gmn_geometry import (doppler, ecef, height, parse_summary, path_rate, reflection,
                                               without_duplicates)
-from rtbolidozor_backend.models import (CachedStats, Event, File, GmnMatch, GmnTrajectory, MultiStationEvent,
+from rtbolidozor_backend.models import (CachedStats, Event, File, GmnMatch, GmnRecording, GmnTrajectory, MultiStationEvent,
                                         Observatory, RecordingTime, Station)
 
 PLACES = {'DDMTREBIC-R4': (49.2071, 15.8759, 350.0), 'FLZ-R0': (50.1274, 12.3526, 447.0),
@@ -320,6 +320,14 @@ class MatchTest(TestCase):
         curve = result['results'][1]['recordings'][0]['curve']
         self.assertEqual(curve[20][0], 0)
         self.assertLess(abs(curve[20][1]), 20)
+        recording = GmnRecording.objects.filter(match__trajectory=result['results'][1]['trajectory']['identifier']).first()
+        path = next(r for r in result['results'][1]['recordings'] if r['event'] == recording.event_id)['signal_path']
+        receiver = gmn.position(recording.event.station.observatory)
+        # V bode odrazu je cesta nejkratsi
+        for km in (-10, 10):
+            recording.distance += km
+            self.assertGreater(gmn.signal_path(recording.match, recording, receiver), path)
+            recording.distance -= km
         short = self.client.get('/api/v1/gmnMatch/', {'curves': '0'}).json()['results']
         self.assertEqual(short[1]['recordings'][0]['curve'], [])
         self.assertEqual(self.client.get('/api/v1/gmnMatch/', {'shower': 'GEM'}).json()['count'], 0)

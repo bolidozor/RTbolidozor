@@ -69,7 +69,7 @@ export function gmnMatch(events: MeteorEvent[], more: Partial<GmnMatch> = {}): G
     grade: 'confirmed', stations: events.length, speed_ratio: 1.01, time_shift: 0.045, outside_optical: false,
     optical_lead: null,
     recordings: events.map((event, i) => ({
-      event: event.id, station: event.station.identifier, distance: 48 + 3 * i, height: 100.5 - i,
+      event: event.id, station: event.station.identifier, distance: 48 + 3 * i, height: 100.5 - i, signal_path: 900 + 30 * i,
       reflection_time: new Date(start + 400 + 250 * i).toISOString(), head_measured: i === 0,
       speed_ratio: i ? null : 1.01, time_shift: i ? null : 0.045,
       curve: Array.from({ length: 41 }, (_, k) => {

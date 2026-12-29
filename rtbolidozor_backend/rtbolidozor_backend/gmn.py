@@ -20,7 +20,7 @@ from django.db import transaction
 from django.db.models import Case, Max, Value, When
 
 from .gmn_doppler import cut_out, measure_head
-from .gmn_geometry import Trajectory, doppler, parse_summary, reflection, without_duplicates
+from .gmn_geometry import GRAVES, Trajectory, doppler, ecef, parse_summary, reflection, without_duplicates
 from .models import (CachedStats, Event, GmnMatch, GmnRecording, GmnTrajectory, MultiStationEvent,
                      RecordingTime, Station)
 from .multibolids import CALIBRATED, GRADES, recompute
@@ -488,12 +488,22 @@ def match_recent(budget=2400, now=None, since=None, count=None, lock=_no_lock, l
 
 # --- pro API ---------------------------------------------------------------------------
 
+def _trajectory(row):
+    return Trajectory(
+        row.identifier, row.time.timestamp(), (row.begin_latitude, row.begin_longitude, row.begin_height),
+        (row.end_latitude, row.end_longitude, row.end_height), row.initial_speed, row.average_speed)
+
+
+def signal_path(match, recording, receiver):
+    """Delka cesty vysilac - bod odrazu - stanice [km]. Kolem odrazu je nejkratsi, takze se skoro nemeni."""
+    point = _trajectory(match.trajectory).points(np.float64(recording.distance))
+    return float(sum(np.linalg.norm(ecef(*place) - point) for place in (GRAVES, receiver)))
+
+
 def curve(match, recording, receiver, seconds=1.0, points=41):
     """Ocekavany posun kmitoctu hlavy kolem odrazu: [[s od odrazu, Hz, videly kamery]]."""
     row = match.trajectory
-    trajectory = Trajectory(
-        row.identifier, row.time.timestamp(), (row.begin_latitude, row.begin_longitude, row.begin_height),
-        (row.end_latitude, row.end_longitude, row.end_height), row.initial_speed, row.average_speed)
+    trajectory = _trajectory(row)
     times = np.linspace(-seconds, seconds, points)
     distances = recording.distance + times * row.average_speed
     shifts = doppler(trajectory, receiver, distances, row.initial_speed)

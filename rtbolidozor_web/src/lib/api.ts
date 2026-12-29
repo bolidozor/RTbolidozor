@@ -114,6 +114,8 @@ export interface GmnRecording {
   time_shift: number | null
   /** Expected Doppler shift of the head: seconds from the reflection, Hz, seen by the cameras. */
   curve: [seconds: number, hertz: number, optical: boolean][]
+  /** Kilometres from GRAVES over the reflection point to the station. */
+  signal_path?: number | null
 }
 
 export interface GmnMatch {

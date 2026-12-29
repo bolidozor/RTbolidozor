@@ -252,7 +252,7 @@ export default function Report({ url, group, colors, names, match }: Props) {
           onZoom={setZoom}
         />
       ))}
-      {marks && <Marks report={report} marks={marks} folder={folder} version={version} colors={colors} />}
+      {marks && <Marks report={report} marks={marks} match={match} folder={folder} version={version} colors={colors} />}
       <p className="muted">
         Times are in seconds from {report.zero.slice(11, 19)} UTC. Drag sideways in a picture to zoom in, double click to
         return. Errors are statistical only. Made {formatDate(report.made_at)}.

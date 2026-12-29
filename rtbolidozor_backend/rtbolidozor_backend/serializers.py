@@ -100,17 +100,23 @@ class GmnTrajectorySerializer(serializers.ModelSerializer):
 class GmnRecordingSerializer(serializers.ModelSerializer):
     station = serializers.CharField(source='event.station_id')
     curve = serializers.SerializerMethodField(help_text="Expected Doppler shift of the head: [seconds from the reflection, Hz, inside the optical path]")
+    signal_path = serializers.SerializerMethodField(help_text="Kilometres from GRAVES over the reflection point to the station")
 
     class Meta:
         model = GmnRecording
         fields = ['event', 'station', 'reflection_time', 'distance', 'height', 'azimuth', 'elevation',
-                  'head_measured', 'speed_ratio', 'time_shift', 'curve']
+                  'head_measured', 'speed_ratio', 'time_shift', 'signal_path', 'curve']
 
     def get_curve(self, recording):
         if not self.context.get('curves', True):
             return []
         observatory = recording.event.station.observatory
         return gmn.curve(recording.match, recording, gmn.position(observatory))
+
+    def get_signal_path(self, recording):
+        if not self.context.get('curves', True):
+            return None
+        return round(gmn.signal_path(recording.match, recording, gmn.position(recording.event.station.observatory)), 1)
 
 
 class GmnMatchSerializer(serializers.ModelSerializer):

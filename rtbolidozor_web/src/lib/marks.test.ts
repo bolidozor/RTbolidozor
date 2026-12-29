@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { event, reportMarks, station } from '../test/data'
-import { shifts, switchLines } from './marks'
+import { formatLength, shifts, switchLines } from './marks'
 
 const events = ['AAA-R1', 'BBB-R1', 'CCC-R1'].map((name, i) => event(i + 1, '2026-12-27T10:15:09Z', station(name)))
 
@@ -12,6 +12,14 @@ describe('switches of GRAVES', () => {
     expect(times(0, -1.5, 4)).toEqual([[-1, false], [0.6029, true], [2.2029, true], [3.8, false]])
     expect(times(0, 0.6028, 0.603)).toEqual([[0.6029, true]])
     expect(times(1, 0, 1)).toEqual([[0.6, false]])
+  })
+
+  it('give the length of the signal path only with an exact clock', () => {
+    const [first, second] = reportMarks(events).stations
+    const one = { grid: 0.6, delay: 3.144, error: 0.022, trusted: true }
+    expect(formatLength(first, one)).toBe('929 ± 7 km')
+    expect(formatLength(first, { ...one, delay: 2.552, trusted: false })).toBe('751 km ?')
+    expect(formatLength(second, one)).toBeNull()
   })
 
   it('are compared only where both stations heard the same one', () => {
