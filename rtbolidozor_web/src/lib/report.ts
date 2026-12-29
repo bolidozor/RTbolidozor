@@ -1,4 +1,5 @@
 import type { GmnMatch } from './api'
+import type { Decibels } from './viridis'
 
 /** The package of measurements that the backend makes for every multi-station event, see reports.py. */
 export interface MeteorReport {
@@ -32,7 +33,8 @@ export interface ReportStation {
     slope?: number
     speed?: number
   } | null
-  pictures: Extent & { files: Record<Method, string> } | null
+  /** Gray pictures; black and white are the `decibels` over the noise. Reports before version 3 lack them. */
+  pictures: Extent & { files: Record<Method, string>; decibels?: Decibels } | null
 }
 
 export interface Measurement {
@@ -54,8 +56,9 @@ export interface Extent {
 export const METHODS = ['spectrogram', 'wavelet', 'iq'] as const
 export type Method = (typeof METHODS)[number]
 export const METHOD_NAMES: Record<Method, string> = { spectrogram: 'Spectrogram', wavelet: 'Wavelet', iq: 'I/Q' }
-export const METHOD_COLORS: Record<Method, string> = { spectrogram: '#4f9dff', wavelet: '#f06bd0', iq: '#3fd08a' }
-export const CAMERA_COLOR = '#ff9a4d'
+// Readable on every color of the pictures
+export const METHOD_COLORS: Record<Method, string> = { spectrogram: '#ffffff', wavelet: '#7fe0ff', iq: '#ff5fe0' }
+export const CAMERA_COLOR = '#ffb000'
 
 /** The most precise method that measured the head at this station. */
 export function bestMeasurement({ head }: ReportStation): Measurement | undefined {

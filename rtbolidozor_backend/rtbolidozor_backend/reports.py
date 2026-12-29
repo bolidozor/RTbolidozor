@@ -32,7 +32,7 @@ REPORTS_URL = '/storage/multibolids'       # stejna adresa na webu, dava ji ngin
 STORAGE_PROOF = '/storage/support/rmob'     # je na ulozisti; bez nej neni pripojene
 GROUP = 1005                                # bolidozor
 
-VERSION = 2                                 # po zmene vypoctu se balicky delaji znovu
+VERSION = 3                                 # po zmene vypoctu se balicky delaji znovu
 STATE_KEY = 'reports'
 LOCK_KEY = 7302614                          # zamek celeho behu, rucniho i planovaneho
 
@@ -44,7 +44,7 @@ SHIFTS = -400.0, 3500.0                     # [Hz] rozsah obrazku
 SETTLED = timedelta(minutes=15)              # prepocet zapise zmenu az po case, ktery u ni ma
 TRY_AGAIN = timedelta(days=1)               # za jak dlouho zkusit znovu balicek, ktery se nepovedl
 AFTER = .25                                 # [s] stopy za prusecikem s nosnou
-DECIBELS = 3.0, 25.0
+DECIBELS = -3.6, 30.4                       # od 2 dB pod do 32 dB nad median sumu, web to obarvi
 PICTURE_STEP = 36
 ECHO_WINDOW, ECHO_STEP = 512, 120           # [vzorky] okno 21 ms, krok 5 ms
 ECHO_BAND = 100.0                           # [Hz] na obe strany od nosne
@@ -235,9 +235,9 @@ def _echo(station, zero):
             'whole': bool(end < len(station.signal) / RATE - ECHO_GAP)}
 
 
-def _picture(power):
+def _picture(power, decibels=(3.0, 25.0)):
     """Vykon [cas, kmitocet] jako sedy obrazek, vysoke kmitocty nahore."""
-    low, high = DECIBELS
+    low, high = decibels
     level = (10 * np.log10(np.maximum(power, 1e-3)) - low) / (high - low)
     return Image.fromarray(np.round(np.clip(level, 0, 1) * 255).astype('uint8').T[::-1])
 
@@ -251,16 +251,16 @@ def pictures(signal, begin, end, slope):
     result = {}
     frequencies = None
     for method, window, k in (('spectrogram', head_echo.FINE, 0.0), ('iq', head_echo.WINDOW, slope)):
-        frequencies, part = head_echo.plain_power(signal, centers[inside], window, k)
+        frequencies, part = head_echo.plain_power(signal, centers[inside], window, k, one_noise=True)
         rows = (frequencies >= SHIFTS[0]) & (frequencies <= SHIFTS[1])
         power = np.zeros((len(centers), rows.sum()))
         power[inside] = part[:, rows]
-        result[method] = _picture(power)
+        result[method] = _picture(power, DECIBELS)
     shown = frequencies[(frequencies >= SHIFTS[0]) & (frequencies <= SHIFTS[1])]
     high = shown >= head_echo.LOW_HZ
     power = np.zeros((len(centers), len(shown)))
     power[np.ix_(inside, high)] = head_echo.wavelet_power(signal, centers[inside], shown[high])[1]
-    result['wavelet'] = _picture(power)
+    result['wavelet'] = _picture(power, DECIBELS)
     return result
 
 
@@ -370,7 +370,7 @@ def build(multibolid, events=None, match=None, timings=None):
                 names = {method: f'{prefix}_{method}.webp' for method in images}
                 files.update({names[method]: image for method, image in images.items()})
                 item['pictures'] = {'begin': round(begin - zero, 4), 'end': round(end - zero, 4),
-                                    'low': SHIFTS[0], 'high': SHIFTS[1], 'files': names}
+                                    'low': SHIFTS[0], 'high': SHIFTS[1], 'decibels': DECIBELS, 'files': names}
         result.append(item)
     return {
         'version': VERSION, 'id': str(multibolid.pk), 'inputs': _fingerprint(multibolid, events, timings, match),

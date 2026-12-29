@@ -131,7 +131,7 @@ Dotazy všech úloh na GMN jdou po sobě s odstupem 5 s; když GMN odpoví 429, 
 `tasks.make_reports` každou půlhodinu připraví balíčky dat pro report na stránce multibolidu, s kamerami i bez
 nich. Každý je ve složce `/storage/multibolids/<rok>/<měsíc>/<id multibolidu>/` (na serveru
 `/storage/bolidozor/multibolids/`): `report.json` s měřením a obrázky spektrogramu, waveletu a I/Q každé
-stanice, dohromady asi 100 KB. Na webu jsou na stejné adrese, dává je nginx serveru, a jsou veřejné.
+stanice, dohromady asi 200 KB. Obrázky jsou šedé, barvy jim dává až web (`src/lib/viridis.ts`). Na webu jsou na stejné adrese, dává je nginx serveru, a jsou veřejné.
 
 Ozvěna hlavy se hledá přímo v `raws.fits` bez znalosti dráhy (`head_echo.py`). Měří se sklon poklesu kmitočtu
 a čas, kdy protne nosnou. Krátká nebo pomalá hlava se hledá i do 900 Hz od nosné na obě strany, jen při

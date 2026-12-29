@@ -21,6 +21,22 @@
   .plot-ground {
     fill: #000;
   }
+  /* A dark edge keeps the lines readable on bright echoes */
+  .over-picture {
+    filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+  }
+  .color-scale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+
+    span {
+      width: 160px;
+      height: 12px;
+      border-radius: 3px;
+    }
+  }
   .zero {
     stroke: var(--line);
   }

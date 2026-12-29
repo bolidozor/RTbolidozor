@@ -6,6 +6,7 @@ import {
   METHOD_NAMES, METHODS, type MeteorReport, type Method, type ReportStation,
 } from '../lib/report'
 import { useJson } from '../lib/useJson'
+import { GRADIENT, SCALE } from '../lib/viridis'
 import HeadChart, { ExpectedHead } from './HeadChart'
 import DopplerPlot, { path, type Scale, type Zoom } from './DopplerPlot'
 import './Report.css'
@@ -53,6 +54,7 @@ function StationRow({ station, folder, version, color, layers, separate, zoom, o
         <DopplerPlot
           label={`${title}, ${station.name}`}
           extent={pictures}
+          decibels={pictures.decibels}
           picture={`${folder}${pictures.files[file]}${version}`}
           height={230}
           zoom={zoom}
@@ -214,6 +216,9 @@ export default function Report({ url, group, colors, names, match }: Props) {
           </button>
         )}
       </div>
+      <p className="muted color-scale">
+        Noise <span style={{ background: GRADIENT }} aria-hidden="true" /> {Math.round(SCALE[1])} dB above noise or more
+      </p>
       {report.stations.map((station) => (
         <StationRow
           key={station.event}

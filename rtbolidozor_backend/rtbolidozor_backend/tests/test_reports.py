@@ -13,6 +13,7 @@ import numpy as np
 from django.core.management import call_command
 from django.db import connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from PIL import Image
 
 from rtbolidozor_backend import head_counts, head_echo, reports, tasks
 from rtbolidozor_backend.gmn_doppler import GRAVES_OFFSET, RATE
@@ -188,6 +189,14 @@ class PackageTest(Storage, TestCase):
         expected = {'report.json'} | {name for s in content['stations'] for name in s['pictures']['files'].values()}
         self.assertEqual(set(os.listdir(folder)), expected)
 
+        # Median sumu je 2 dB nad cernou a stopa u nosne nezeslabne, i kdyz trva vetsinu nahravky
+        self.assertEqual(first['pictures']['decibels'], list(reports.DECIBELS))
+        with Image.open(os.path.join(folder, first['pictures']['files']['spectrogram'])) as picture:
+            gray = np.asarray(picture.convert('L'), float)
+        self.assertAlmostEqual(np.median(gray), 255 * 2 / 34, delta=8)
+        carrier = round((1 - 400 / 3900) * len(gray))
+        self.assertGreater(gray[carrier - 3:carrier + 4, -20:].max(), 200)
+
         link = self.client.get(address, {'id': multibolid.pk}).json()['results'][0]['report']
         self.assertRegex(link, rf'^/storage/multibolids/2026/12/{multibolid.pk}/report\.json\?v=\d+$')
         self.assertNotIn('report', self.client.get(address).json()['results'][0])
@@ -342,7 +351,8 @@ class PackageTest(Storage, TestCase):
         with other.cursor() as cursor:
             cursor.execute('SELECT pg_advisory_lock(%s)', [reports.LOCK_KEY])
         self.assertEqual(self.run_recent(), ({'skipped': 'already running'}, []))
-        other.close()
+        with other.cursor() as cursor:      # odpojeni by zamek pustilo az o chvili pozdeji
+            cursor.execute('SELECT pg_advisory_unlock(%s)', [reports.LOCK_KEY])
         self.assertEqual(self.run_recent()[0]['made'], 1)
 
     def test_nothing_is_written_without_the_storage(self):

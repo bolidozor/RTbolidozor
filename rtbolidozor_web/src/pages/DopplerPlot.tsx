@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { ticks, type Extent } from '../lib/report'
+import { channelTable, grayToScale, type Decibels } from '../lib/viridis'
 
 export type Zoom = [begin: number, end: number]
 export interface Scale {
@@ -22,6 +23,8 @@ interface Props {
   /** The whole range; the picture covers exactly this. */
   extent: Extent
   picture?: string
+  /** Loudness of black and white in the picture. */
+  decibels?: Decibels
   height: number
   /** The visible part, as fractions of the whole range. */
   zoom: Zoom
@@ -30,9 +33,10 @@ interface Props {
 }
 
 /** Doppler shift against time. Dragging sideways zooms, pointing reads the values. */
-export default function DopplerPlot({ label, extent, picture, height, zoom, onZoom, children }: Props) {
+export default function DopplerPlot({ label, extent, picture, decibels, height, zoom, onZoom, children }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const clip = useId()
+  const colors = useId()
   const [width, setWidth] = useState(320)
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
   const [drag, setDrag] = useState<number | null>(null)
@@ -96,6 +100,20 @@ export default function DopplerPlot({ label, extent, picture, height, zoom, onZo
           <rect x={LEFT} y={TOP} width={right - LEFT} height={bottom - TOP} />
         </clipPath>
         <rect x={LEFT} y={TOP} width={right - LEFT} height={bottom - TOP} className="plot-ground" />
+        {picture && (
+          <filter id={colors} x="0" y="0" width="1" height="1" colorInterpolationFilters="sRGB">
+            <feComponentTransfer>
+              <feFuncR type="linear" {...grayToScale(decibels)} />
+              <feFuncG type="linear" {...grayToScale(decibels)} />
+              <feFuncB type="linear" {...grayToScale(decibels)} />
+            </feComponentTransfer>
+            <feComponentTransfer>
+              <feFuncR type="table" tableValues={channelTable(0)} />
+              <feFuncG type="table" tableValues={channelTable(1)} />
+              <feFuncB type="table" tableValues={channelTable(2)} />
+            </feComponentTransfer>
+          </filter>
+        )}
         <g clipPath={`url(#${clip})`}>
           {picture && (
             <image
@@ -105,10 +123,11 @@ export default function DopplerPlot({ label, extent, picture, height, zoom, onZo
               width={scale.x(extent.end) - scale.x(extent.begin)}
               height={bottom - TOP}
               preserveAspectRatio="none"
+              filter={`url(#${colors})`}
             />
           )}
           <line x1={LEFT} x2={right} y1={scale.y(0)} y2={scale.y(0)} className="zero" />
-          {children(scale)}
+          <g className={picture && 'over-picture'}>{children(scale)}</g>
           {drag !== null && pointer && (
             <rect x={Math.min(drag, pointer.x)} y={TOP} width={Math.abs(pointer.x - drag)} height={bottom - TOP} className="selection" />
           )}

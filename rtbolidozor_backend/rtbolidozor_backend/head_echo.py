@@ -244,18 +244,20 @@ def _slices(signal, starts, window):
     return signal[starts[:, None] + np.arange(window)]
 
 
-def plain_power(signal, centers, window=FINE, slope=0.0):
+def plain_power(signal, centers, window=FINE, slope=0.0, one_noise=False):
     """(kmitocty, vykon [cas, kmitocet] v nasobcich sumu) kolem vzorku centers.
 
     Se slope bezi kmitocet v kazdem okne opacne nez ozvena hlavy, ktera se tak neroztahne.
+    S one_noise maji vsechny kmitocty stejny sum, takze dlouha stopa ani stale ruseni nezeslabnou.
     """
     starts = centers - window // 2
     offsets = (np.arange(window) - (window - 1) / 2) / RATE
     taper = (np.hanning(window) * np.exp(1j * np.pi * slope * offsets ** 2)).astype('c8')
     power = abs(np.fft.fftshift(np.fft.fft(_slices(signal, starts, window) * taper, PADDED, axis=1), axes=1)) ** 2
     everywhere = np.arange(window // 2, len(signal) - window // 2, window // 2)
-    noise = _noise(abs(np.fft.fftshift(np.fft.fft(
-        _slices(signal, everywhere - window // 2, window) * taper, PADDED, axis=1), axes=1)) ** 2)
+    background = abs(np.fft.fftshift(np.fft.fft(
+        _slices(signal, everywhere - window // 2, window) * taper, PADDED, axis=1), axes=1)) ** 2
+    noise = _noise(background.reshape(-1, 1) if one_noise else background)
     return np.fft.fftshift(np.fft.fftfreq(PADDED, 1 / RATE)), power / noise
 
 
