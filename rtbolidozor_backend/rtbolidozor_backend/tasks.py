@@ -313,7 +313,7 @@ def night_lock(night):
 def match_gmn_night(night):
     """Jedna noc od poledne; ruzne noci se mohou parovat soucasne, i kdyz zrovna bezi match_gmn."""
     with task_timeout(3300, 'match_gmn_night'):
-        return gmn.match_recent(since=night, count=1, lock=night_lock)
+        return gmn.match_recent(since=night, count=1, lock=night_lock, listing_age=12 * 3600)
 
 
 def make_reports(budget=None, processes=None):

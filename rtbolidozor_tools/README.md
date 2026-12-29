@@ -123,6 +123,7 @@ Všechny noci od zvoleného data znovu: `match_gmn(since='2026-10-21')`, jen des
 
 Delší období páruje `match_days`, každou noc jako zvláštní úlohu. Období se dá rozdělit na několik řad, které běží vedle sebe:
 `from rtbolidozor_backend import jobs; jobs.enqueue('match_days', 'jmeno', day='2026-06-01', last='2026-06-30')`.
+Dotazy všech úloh na GMN jdou po sobě s odstupem 5 s; když GMN odpoví 429, počkají. Noc, která selže, se zkusí ještě dvakrát.
 
 ### Reporty multibolidů
 

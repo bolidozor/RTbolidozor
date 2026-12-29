@@ -15,18 +15,21 @@ GROUP = 'internal:'         # and the name of who started the task
 # django-q starts everything that runs longer than an hour a second time (Q_CLUSTER['retry']), so each day is a task of
 # its own. When it is done, it puts the next day in the queue; stopping it therefore stops the rest as well.
 
-def _one_day(func, work, day, last, by):
+def _one_day(func, work, day, last, by, tries_left=0):
     start = datetime.combine(date.fromisoformat(day), time(), timezone.utc)
     following = start + timedelta(days=1)
 
-    def go_on(when):
+    def go_on(when, **parameters):
         if when.date() <= date.fromisoformat(last):
-            enqueue(func.__name__, by, day=f'{when.date()}', last=last)
+            enqueue(func.__name__, by, day=f'{when.date()}', last=last, **parameters)
 
     try:
         result = work(start, following)
     except Exception:
-        go_on(following)            # one bad day must not end the whole period
+        if tries_left:
+            go_on(start, tries_left=tries_left - 1)
+        else:
+            go_on(following)        # one bad day must not end the whole period
         raise
     skipped = isinstance(result, str) and result.startswith('skipped')
     go_on(start if skipped else following)
@@ -79,8 +82,9 @@ def fill_in_days(day, last, by):
     return _one_day(fill_in_days, _fill_in, day, last, by)
 
 
-def match_days(day, last, by):
-    return _one_day(match_days, _match, day, last, by)
+def match_days(day, last, by, tries_left=2):
+    # GMN may be out of reach for a while
+    return _one_day(match_days, _match, day, last, by, tries_left)
 
 
 # --- the list ----------------------------------------------------------------------------

@@ -220,6 +220,21 @@ class DaysTest(TestCase):
                     import_string(task['func'])(*task['args'], **task['kwargs'])
             self.assertEqual(days, ['2026-02-01', '2026-02-02', '2026-02-03'], name)
 
+    def test_night_that_failed_is_matched_again(self):
+        nights = []
+
+        def fail(start, end):
+            nights.append(f'{start.date()}')
+            raise ValueError
+        with patch.object(jobs, '_match', fail):
+            jobs.enqueue('match_days', 'sprava', day='2026-02-01', last='2026-02-02')
+            while row := OrmQ.objects.first():
+                task = row.task
+                row.delete()
+                with self.assertRaises(ValueError):
+                    jobs.match_days(**task['kwargs'])
+        self.assertEqual(nights, ['2026-02-01'] * 3 + ['2026-02-02'] * 3)
+
     def test_busy_day_is_repeated(self):
         self.run_day(lambda start, end: 'skipped: calibrate_time is running')
         self.assertEqual(self.next, ['2026-02-01'])

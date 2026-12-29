@@ -1,6 +1,8 @@
 """Parovani s GMN na umelych drahach: geometrie, hledani nahravek, Doppler a API."""
+import io
 import os
 import tempfile
+import urllib.error
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
@@ -69,6 +71,81 @@ class GeometryTest(SimpleTestCase):
                 ('probable', (3, False, [])), ('candidate', (3, True, [])), ('probable', (4, True, [])),
                 ('confirmed', (3, True, [1.0]))):
             self.assertEqual(gmn.grade(*args), expected, args)
+
+
+class DownloadTest(SimpleTestCase):
+    NAME = 'traj_summary_20260812_solrange_139.0-140.0.txt'
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.now, self.asked, self.answers = 1_800_000_000.0, [], []     # leden 2027, noc je davno konecna
+        for patched in (patch.object(gmn, 'CACHE_DIR', os.path.join(folder.name, 'gmn')),
+                        patch.object(gmn.time, 'time', lambda: self.now), patch.object(gmn.time, 'sleep', self.sleep),
+                        patch.object(gmn.urllib.request, 'urlopen', self.answer)):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def answer(self, request, timeout):
+        self.asked.append((request.full_url, self.now))
+        code, headers, text = self.answers.pop(0) if self.answers else (200, {}, 'x')
+        if code != 200:
+            raise urllib.error.HTTPError(request.full_url, code, 'x', headers, None)
+        response = io.BytesIO(text.encode())
+        response.headers = headers
+        return response
+
+    def times(self):
+        return [when - self.asked[0][1] for _, when in self.asked]
+
+    def test_waits_when_there_are_too_many_requests(self):
+        self.answers = [(429, {'Retry-After': '90'}, ''), (429, {}, ''), (200, {}, 'data')]
+        self.assertEqual(gmn._fetch('https://x/1'), 'data')
+        self.assertEqual(self.times(), [0, 90, 90 + gmn.DEFAULT_PAUSE])
+        self.assertEqual(gmn._retry_after({'Retry-After': gmn.formatdate(self.now + 30, usegmt=True)}), 30)
+        self.assertEqual(gmn._retry_after({'Retry-After': '99999'}), gmn.MAX_PAUSE)
+
+    def test_gives_up_after_several_attempts(self):
+        self.answers = [(429, {}, '')] * 9
+        with self.assertRaises(urllib.error.HTTPError):
+            gmn._fetch('https://x/1')
+        self.assertEqual(len(self.asked), gmn.ATTEMPTS)
+        self.answers = [(404, {}, '')]
+        with self.assertRaises(urllib.error.HTTPError):
+            gmn._fetch('https://x/1')
+        self.assertEqual(len(self.asked), gmn.ATTEMPTS + 1)
+
+    def test_requests_are_spaced_out(self):
+        for i in range(3):
+            gmn._fetch(f'https://x/{i}')
+        self.assertEqual(self.times(), [0, gmn.REQUEST_GAP, 2 * gmn.REQUEST_GAP])
+
+    def test_listing_is_used_again(self):
+        page = f'<a href="{self.NAME}">x</a>'
+        self.answers = [(200, {}, 'vypadek'), (200, {}, page), (200, {}, page)]
+        with patch.object(gmn, '_stored_at', return_value=0):
+            self.assertEqual(gmn.list_daily_files(3600), {})      # prazdny vypis se neulozi
+        with patch.object(gmn, '_stored_at', return_value=0):
+            files = gmn.list_daily_files(3600)
+        self.assertEqual(files, {date(2026, 8, 12): [self.NAME]})
+        with patch.object(gmn, '_stored_at', return_value=self.now - 60):
+            self.assertEqual(gmn.list_daily_files(3600), files)
+            self.assertEqual(len(self.asked), 2)
+            gmn.list_daily_files()
+        self.assertEqual(len(self.asked), 3)
+
+    def test_final_file_is_not_asked_for_again(self):
+        day = date(2026, 8, 12)
+        noon = datetime(2026, 8, 12, tzinfo=timezone.utc).timestamp()
+        self.answers = [(200, {'Last-Modified': 'Thu, 13 Aug 2026 10:00:00 GMT'}, 'drahy'), (304, {}, '')]
+        self.assertEqual(gmn._daily_file(self.NAME, day), 'drahy')
+        for stored, count in ((noon + 40 * 86400, 1), (noon + 5 * 86400, 2)):     # ulozeny brzy se jeste muze zmenit
+            with patch.object(gmn, '_stored_at', return_value=stored):
+                self.assertEqual(gmn._daily_file(self.NAME, day), 'drahy')
+            self.assertEqual(len(self.asked), count)
 
 
 class MatchTest(TestCase):
@@ -282,7 +359,8 @@ class MatchTest(TestCase):
         pages = {gmn.DAILY_URL: f'<a href="{name}">{name}</a> <a href="traj_summary_latest_daily.txt">x</a>',
                  gmn.DAILY_URL + name: '# header\n' + row()}
         now = T0 + timedelta(hours=12)
-        with patch('rtbolidozor_backend.gmn._fetch', side_effect=lambda url, path=None: pages[url]):
+        with patch('rtbolidozor_backend.gmn._fetch', side_effect=lambda url, path=None: pages[url]), \
+                tempfile.TemporaryDirectory() as folder, patch.object(gmn, 'CACHE_DIR', folder):
             result = gmn.match_recent(now=now)
             self.assertEqual(result['2026-08-12']['probable'], 1)
             self.assertEqual(list(gmn.match_recent(now=now, since=date(2026, 8, 11))), ['2026-08-12', '2026-08-11'])

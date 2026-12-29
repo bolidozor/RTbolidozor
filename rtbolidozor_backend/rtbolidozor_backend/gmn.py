@@ -3,6 +3,7 @@
 Pro kazdou drahu se spocte, kdy a odkud dopadne odraz GRAVES ke kazde stanici, a hledaji
 se nahravky, ktere v tu chvili zacaly. Rychlost ozveny hlavy pak shodu potvrdi.
 """
+import fcntl
 import hashlib
 import os
 import re
@@ -12,7 +13,7 @@ import urllib.request
 from collections import defaultdict
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
-from email.utils import formatdate
+from email.utils import formatdate, parsedate_to_datetime
 
 import numpy as np
 from django.db import transaction
@@ -27,6 +28,12 @@ from .multibolids import CALIBRATED, GRADES, recompute
 DAILY_URL = 'https://globalmeteornetwork.org/data/traj_summary_data/daily/'
 CACHE_DIR = os.environ.get('GMN_CACHE_DIR', '/tmp/gmn')
 USER_AGENT = 'meteor-data-client'
+
+# GMN pri mnoha dotazech najednou odpovida 429 Too Many Requests
+REQUEST_GAP = 5                         # [s] mezi dotazy vsech uloh dohromady
+DEFAULT_PAUSE = 60                      # [s] po odpovedi 429 bez Retry-After
+MAX_PAUSE = 600
+ATTEMPTS = 4
 
 # Nahravka zacina kousek pred ozvenou; v srpnu 2026 0,3 az 3,2 s pred vypoctenym odrazem.
 # Obsahuje to i chybu casu GMN, ktera byva nekolik desetin sekundy.
@@ -48,38 +55,111 @@ DEFAULT_ALTITUDE = 400.0
 
 # --- data z GMN ------------------------------------------------------------------------
 
+def _in_turn(pause=0):
+    """Pocka, az smi odejit dalsi dotaz: mezi dotazy vsech uloh je aspon REQUEST_GAP.
+
+    S pause jen odlozi nejblizsi dotaz vsech uloh o tolik sekund.
+    """
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    with open(os.path.join(CACHE_DIR, 'next_request'), 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        turn = float(f.read() or 0)
+        if pause:
+            following = max(turn, time.time() + pause)
+        else:
+            time.sleep(min(max(0, turn - time.time()), MAX_PAUSE))
+            following = time.time() + REQUEST_GAP
+        f.truncate(0)
+        f.write(str(following))
+
+
+def _retry_after(headers):
+    """Kolik sekund ma podle odpovedi 429 trvat pauza."""
+    value = (headers.get('Retry-After') or '').strip()
+    try:
+        seconds = float(value) if value.isdigit() else parsedate_to_datetime(value).timestamp() - time.time()
+    except ValueError:
+        seconds = DEFAULT_PAUSE
+    return min(max(seconds, REQUEST_GAP), MAX_PAUSE)
+
+
+def _open(request):
+    """(data, hlavicky); kdyz ma GMN dotazu moc, pocka a zkusi to znovu."""
+    for attempt in range(ATTEMPTS):
+        _in_turn()
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.read(), response.headers
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503) or attempt == ATTEMPTS - 1:
+                raise
+            pause = _retry_after(e.headers)
+            print(f'GMN: moc dotazu ({e.code}), dalsi za {pause:.0f} s', flush=True)
+            _in_turn(pause)
+
+
+def _store(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = f'{path}.{os.getpid()}.part'      # sousedni noci se mohou parovat soucasne
+    with open(part, 'wb') as f:
+        f.write(data)
+    os.replace(part, path)
+
+
+def _stored(path):
+    with open(path, 'rb') as f:
+        return f.read().decode('utf-8', 'replace')
+
+
 def _fetch(url, path=None):
     """Stahne url. S path ho uklada a znovu stahuje, jen kdyz se na serveru zmenil."""
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     if path and os.path.exists(path):
         request.add_header('If-Modified-Since', formatdate(os.path.getmtime(path), usegmt=True))
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read()
-            modified = response.headers.get('Last-Modified')
+        data, headers = _open(request)
     except urllib.error.HTTPError as e:
         if e.code != 304:
             raise
-        with open(path, 'rb') as f:
-            return f.read().decode('utf-8', 'replace')
+        return _stored(path)
     if path:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        part = f'{path}.{os.getpid()}.part'      # sousedni noci se mohou parovat soucasne
-        with open(part, 'wb') as f:
-            f.write(data)
-        os.replace(part, path)
+        _store(path, data)
+        modified = headers.get('Last-Modified')
         if modified:
-            when = datetime.strptime(modified, '%a, %d %b %Y %H:%M:%S GMT').replace(tzinfo=timezone.utc).timestamp()
+            when = parsedate_to_datetime(modified).timestamp()
             os.utime(path, (when, when))
     return data.decode('utf-8', 'replace')
 
 
-def list_daily_files():
-    """{datum: [jmena souboru]} z vypisu adresare."""
+def _stored_at(path):
+    """Kdy byl soubor ulozen, nebo 0. Cas zmeny (mtime) ma ze serveru GMN."""
+    try:
+        return os.stat(path).st_ctime
+    except FileNotFoundError:
+        return 0
+
+
+def list_daily_files(max_age=0):
+    """{datum: [jmena souboru]} z vypisu adresare, i z ulozeneho, kdyz neni starsi nez max_age sekund."""
+    path = os.path.join(CACHE_DIR, 'listing.html')
+    fresh = time.time() - _stored_at(path) >= max_age
+    text = _fetch(DAILY_URL) if fresh else _stored(path)
     files = defaultdict(set)
-    for name, day in re.findall(r'href="(traj_summary_(\d{8})_solrange_[\d.\-]+\.txt)"', _fetch(DAILY_URL)):
+    for name, day in re.findall(r'href="(traj_summary_(\d{8})_solrange_[\d.\-]+\.txt)"', text):
         files[datetime.strptime(day, '%Y%m%d').date()].add(name)
+    if files and fresh:
+        _store(path, text.encode())
     return {day: sorted(names) for day, names in files.items()}
+
+
+def _daily_file(name, day):
+    """Obsah denniho souboru. Ulozeny az FINAL_AFTER dni po sve noci se uz nemeni, na ten se GMN nepta."""
+    path = os.path.join(CACHE_DIR, name)
+    final = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=FINAL_AFTER)
+    if _stored_at(path) >= final.timestamp():
+        return _stored(path)
+    return _fetch(DAILY_URL + name, path)
 
 
 def load_night(night, files):
@@ -89,9 +169,9 @@ def load_night(night, files):
     """
     start = datetime(night.year, night.month, night.day, 12, tzinfo=timezone.utc)
     trajectories = {}
-    for offset in (-1, 0, 1, 2):
-        for name in files.get(night + timedelta(days=offset), ()):
-            for t in parse_summary(_fetch(DAILY_URL + name, os.path.join(CACHE_DIR, name)).splitlines()):
+    for day in (night + timedelta(days=offset) for offset in (-1, 0, 1, 2)):
+        for name in files.get(day, ()):
+            for t in parse_summary(_daily_file(name, day).splitlines()):
                 if start.timestamp() <= t.time < start.timestamp() + 86400:
                     trajectories[t.identifier] = t
     return without_duplicates(trajectories.values())
@@ -350,16 +430,16 @@ def _no_lock(night):
     return nullcontext(True)
 
 
-def match_recent(budget=2400, now=None, since=None, count=None, lock=_no_lock):
+def match_recent(budget=2400, now=None, since=None, count=None, lock=_no_lock, listing_age=0):
     """Sparuje noci, ktere to potrebuji; co se nestihne, zbyde na pristi beh.
 
     Se since (datum) sparuje vsechny noci od nej, s count jen tolik prvnich. Noc, jejiz lock(noc)
-    drzi jina uloha, vynecha.
+    drzi jina uloha, vynecha. Vypis souboru GMN muze byt az listing_age sekund stary.
     """
     now = now or datetime.now(timezone.utc)
     began = time.monotonic()
     row, _ = CachedStats.objects.get_or_create(key=NIGHTS_KEY, defaults={'data': {}})
-    files, places, results = list_daily_files(), receivers(), {}
+    files, places, results = list_daily_files(listing_age), receivers(), {}
     if not files:
         raise RuntimeError('Ve vypisu GMN nejsou zadne denni soubory')
     nights = nights_to_match(now, row.data)
