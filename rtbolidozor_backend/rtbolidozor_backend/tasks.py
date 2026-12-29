@@ -223,7 +223,8 @@ def _file_index(duration=None, date_from=None, date_to=None, check_met=True, che
                                             oevent.peak_frequency = float(row['peak_f']) if pd.notna(row['peak_f']) else oevent.peak_frequency
                                             oevent.magnitude = float(row['mag']) if pd.notna(row['mag']) else oevent.magnitude
                                             oevent.duration = float(row['duration']) if pd.notna(row['duration']) else oevent.duration
-                                            save_indexed(oevent, 'obs_start_time', 'duration', 'peak_frequency', 'magnitude')
+                                            oevent.noise = float(row['noise']) if pd.notna(row['noise']) else oevent.noise
+                                            save_indexed(oevent, 'obs_start_time', 'duration', 'peak_frequency', 'magnitude', 'noise')
                                         except Exception as e:
                                             print("Error metadata-met: ", e)
 
@@ -398,11 +399,12 @@ def _read_meta_csv(path):
 
 
 def backfill_params(date_from=None, date_to=None):
-    """Doplní chybějící duration, peak_frequency a magnitude z meta.csv souborů."""
+    """Doplní chybějící duration, peak_frequency, magnitude a noise z meta.csv souborů."""
     base_qs = (
         Event.objects
         .filter(met_file__isnull=False)
-        .filter(Q(duration__isnull=True) | Q(peak_frequency__isnull=True) | Q(magnitude__isnull=True))
+        .filter(Q(duration__isnull=True) | Q(peak_frequency__isnull=True) | Q(magnitude__isnull=True)
+                | Q(noise__isnull=True))
         .select_related('met_file')
         .defer('metadata')
     )
@@ -469,11 +471,14 @@ def backfill_params(date_from=None, date_to=None):
                 if event.magnitude is None and pd.notna(row.get('mag')):
                     event.magnitude = float(row['mag'])
                     changed = True
+                if event.noise is None and pd.notna(row.get('noise')):
+                    event.noise = float(row['noise'])
+                    changed = True
                 if changed:
                     bulk.append(event)
 
             if bulk:
-                Event.objects.bulk_update(bulk, ['duration', 'peak_frequency', 'magnitude'], batch_size=500)
+                Event.objects.bulk_update(bulk, ['duration', 'peak_frequency', 'magnitude', 'noise'], batch_size=500)
                 updated += len(bulk)
 
         total_updated  += updated
@@ -549,6 +554,28 @@ def _generate_statistics():
     stations_daily = sorted({sid for d in daily_map.values() for sid in d})
     daily_total = [sum(daily_map.get(d, {}).values()) for d in all_days]
     daily_by_station = {s: [daily_map.get(d, {}).get(s, 0) for d in all_days] for s in stations_daily}
+    # ── Background: mean noise of the detections, from meta.csv ────────────
+    # A day without a detection with a noise value stays empty, so that a gap is visible.
+    noise_qs = (Event.objects
+        .filter(obs_start_time__gte=year_ago, noise__isnull=False)
+        .annotate(day=TruncDay('obs_start_time'))
+        .values('day', 'station__identifier')
+        .annotate(mean=Avg('noise'))
+        .order_by('day'))
+    noise_map = {}
+    for row in noise_qs:
+        noise_map.setdefault(row['day'].strftime('%Y-%m-%d'), {})[row['station__identifier']] = round(row['mean'], 3)
+
+    noise_total_qs = (Event.objects
+        .filter(obs_start_time__gte=year_ago, noise__isnull=False)
+        .annotate(day=TruncDay('obs_start_time'))
+        .values('day')
+        .annotate(mean=Avg('noise')))
+    noise_total = {row['day'].strftime('%Y-%m-%d'): round(row['mean'], 3) for row in noise_total_qs}
+
+    stations_noise = sorted({sid for day in noise_map.values() for sid in day})
+    noise_by_station = {s: [noise_map.get(d, {}).get(s) for d in all_days] for s in stations_noise}
+    noise_total_series = [noise_total.get(d) for d in all_days]
 
     # ── Weekly (last 5 years) ──────────────────────────────────────────────────
     weekly_qs = (Event.objects
@@ -705,6 +732,12 @@ def _generate_statistics():
             'total': daily_total,
             'by_station': daily_by_station,
             'stations': stations_daily,
+        },
+        'background': {
+            'dates': all_days,
+            'total': noise_total_series,
+            'by_station': noise_by_station,
+            'stations': stations_noise,
         },
         'weekly_5y': {
             'weeks': all_weeks,

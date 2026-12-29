@@ -174,6 +174,12 @@ interface CountsByStation {
   by_station: Record<string, number[]>
 }
 
+/** Daily means; null where a station had no detection with a noise value. */
+interface MeansByStation {
+  total: (number | null)[]
+  by_station: Record<string, (number | null)[]>
+}
+
 interface Histogram {
   labels: string[]
   counts: number[]
@@ -191,6 +197,8 @@ export interface Stats {
     date_to: string | null
   }
   daily: CountsByStation & { dates: string[] }
+  /** Mean noise of the detections per day; missing in statistics made by an older backend. */
+  background?: MeansByStation & { dates: string[] }
   weekly_5y: CountsByStation & { weeks: string[] }
   /** The indexes are missing in statistics made by an older backend. */
   annual_profile: {

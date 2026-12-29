@@ -3,6 +3,7 @@ import ReactApexChart from 'react-apexcharts'
 import { statsUrl, type Stats } from '../lib/api'
 import {
   annualChart,
+  backgroundChart,
   dailyChart,
   durationChart,
   frequencyChart,
@@ -60,6 +61,7 @@ function StatsContent({ stats }: { stats: Stats }) {
     const selection = { period, station, normalized }
     return {
       daily: dailyChart(stats, selection),
+      background: backgroundChart(stats, selection),
       hourly: hourlyChart(stats, selection),
       annual: annualChart(stats),
       stations: stationsChart(stats),
@@ -123,6 +125,14 @@ function StatsContent({ stats }: { stats: Stats }) {
         />
         <ChartCard title="Duration" note="Detections up to 10 s, logarithmic scale" chart={charts.duration} height={240} />
         <ChartCard title="Peak frequency" note="All detections" chart={charts.frequency} height={240} />
+        <ChartCard
+          title="Average background noise"
+          note={`Mean noise of the detections per day, ${station === 'all' ? 'all stations' : station}. A higher value means a noisier band.`}
+          chart={charts.background}
+          type="line"
+          height={240}
+          full
+        />
       </div>
     </>
   )

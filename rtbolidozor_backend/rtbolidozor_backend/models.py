@@ -187,12 +187,12 @@ class Event(models.Model):
     peak_frequency = models.FloatField(null=True)
     magnitude = models.FloatField(null=True)
     duration = models.FloatField(null=True, help_text="Duration of the event in seconds")
+    noise = models.FloatField(null=True, blank=True, help_text="Noise of the station at the time of the detection, from meta.csv")
     corrected_time_flag = models.BooleanField(null=True, default=False, help_text="Flag indicating if the time is corrected")
     corrected_start_time = models.DateTimeField(null=True, db_index=True, help_text="Corrected start time of the event")
     time_source = models.CharField(max_length=12, choices=TIME_SOURCES, null=True, blank=True, db_index=True, help_text="Where the corrected time comes from; empty until the first attempt")
     time_error = models.FloatField(null=True, blank=True, help_text="Estimated error of the corrected time in seconds")
     metadata = MetadataField()
-#TODO: pridat noise 
 
     class Meta:
         indexes = [models.Index(fields=['obs_start_time', 'id'], name='event_time')]

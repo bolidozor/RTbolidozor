@@ -174,6 +174,11 @@ export const stats: Stats = {
     total: range(366),
     by_station: { 'AAA-R1': range(366, (i) => i * 2) },
   },
+  background: {
+    dates: range(366).map((i) => new Date(Date.UTC(2025, 11, 27 + i)).toISOString().slice(0, 10)),
+    total: Array.from({ length: 366 }, (_, i) => (i % 7 === 0 ? null : 1 + i / 366)),
+    by_station: { 'AAA-R1': Array.from({ length: 366 }, (_, i) => (i % 7 === 0 ? null : 2 + i / 366)) },
+  },
   weekly_5y: {
     weeks: range(261).map((i) => new Date(Date.UTC(2021, 11, 27 + 7 * i)).toISOString().slice(0, 10)),
     total: range(261),
