@@ -6,11 +6,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import OperationalError, connection, transaction
 from django.db.models import Prefetch
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 from django_q.conf import Conf
 from django_q.models import OrmQ, Schedule, Task
 
@@ -226,6 +228,39 @@ def multibolid(request, pk):
     return render(request, 'portal/multibolid.html', {
         'multibolid': row, 'rating': rating.rating(row), 'mine': mine, 'choices': range(rating.MAX_STARS + 1),
         'heads': reports.head_stations(row), 'tables': TABLES, 'name': 'multibolids'})
+
+
+def _report_task(name):
+    """The last task that made this report by hand: what the page of the multibolid says about it."""
+    row = next((row for row in OrmQ.objects.all() if row.name() == name), None)
+    if row:
+        running = (worker_state.published() or {'running': []})['running']
+        is_running = any(task['id'] == row.task_id() for task in running)
+        return {'state': 'running' if is_running else 'waiting', 'log': reverse('task', args=[row.task_id()])}
+    task = Task.objects.filter(name=name).order_by('-stopped').first()
+    if not task:
+        return {'state': None}
+    return {'state': 'done' if task.success else 'failed', 'log': reverse('task', args=[task.pk]),
+            'ended': task.stopped.isoformat(), 'message': None if task.success else _short(task.result)}
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def multibolid_report(request, pk):
+    """For the button on the page of a multibolid, which is not drawn by Django; so everybody gets an answer."""
+    if not request.user.is_staff:
+        return JsonResponse({'allowed': False}, status=403 if request.method == 'POST' else 200)
+    row = get_object_or_404(MultiStationEvent.objects.only('pk', 'status'), pk=pk)
+    name = f'report {row.pk}'
+    task = _report_task(name)
+    status = 200
+    if request.method == 'POST' and task['state'] not in ('waiting', 'running'):
+        if row.status == 'precise':
+            jobs.enqueue('remake_report', request.user.username, task_name=name, multibolid=str(row.pk))
+            task = _report_task(name)
+        else:
+            status = 409
+    return JsonResponse({'allowed': True, 'possible': row.status == 'precise', 'token': get_token(request), **task}, status=status)
 
 
 @never_cache

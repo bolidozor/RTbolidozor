@@ -1,10 +1,20 @@
 """Copies the numbers of stations with a measured head echo from the reports to the database, where one can filter by them."""
 import os
+from datetime import datetime, timezone
 
 from .models import HeadCount, MultiStationEvent
 from . import reports
 
 BATCH = 200
+
+
+def store(multibolid):
+    """The number of one report that was just made."""
+    stations = reports.head_stations(multibolid)
+    path = os.path.join(reports.REPORTS_DIR, reports.directory(multibolid), 'report.json')
+    HeadCount.objects.update_or_create(multibolid=multibolid, defaults={
+        'stations': stations or 0, 'checked_at': datetime.fromtimestamp(os.stat(path).st_mtime, timezone.utc)})
+    return stations
 
 
 def update():

@@ -60,6 +60,20 @@ export interface MultiStationEvent {
   rating?: Rating
 }
 
+/** Processing of one multi-station event that staff started by hand. Others get only `allowed: false`. */
+export interface ReportTask {
+  allowed: boolean
+  /** Only events with verified times have a report. */
+  possible?: boolean
+  state?: 'waiting' | 'running' | 'done' | 'failed' | null
+  /** Page of the task with its log. */
+  log?: string
+  ended?: string
+  message?: string | null
+  /** Django wants it back in the request that starts the processing. */
+  token?: string
+}
+
 /** Stars from 0 to 5: the automatic rating, which counts as two votes, together with votes of people. */
 export interface Rating {
   stars: number

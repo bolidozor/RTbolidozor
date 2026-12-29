@@ -11,6 +11,7 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 .vote label:has(:checked) { border-color: var(--yellow); background: var(--surface); }
 .result { font-size: 1.6rem; font-weight: 700; margin: 0; }
 .result span { color: var(--yellow); }
+.process { align-items: center; }
 .buttons { display: flex; flex-wrap: wrap; gap: 12px; }
 </style>
 <h1>Multibolid {{ multibolid.timestamp|date:"Y-m-d H:i:s" }} UTC</h1>
@@ -44,6 +45,51 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 </tbody></table>
 </section>
 </div>
+{% endif %}
+{% if user.is_staff %}
+<h2>Processing</h2>
+<p class="help">Finds the head echoes and makes the report again, only for this multibolid.</p>
+<div class="buttons process"><button type="button" id="process" disabled>Process again</button>
+<span id="process-status" role="status"></span></div>
+<script>
+{
+  const url = '{% url "multibolid_report" multibolid.pk %}'
+  const button = document.getElementById('process'), line = document.getElementById('process-status')
+  let token, wasActive = false
+  const time = iso => new Date(iso).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
+  function show(task) {
+    token = task.token
+    const active = task.state === 'waiting' || task.state === 'running'
+    if (wasActive && task.state === 'done') { location.reload(); return }      // the rating may have changed
+    wasActive = active
+    button.disabled = active || !task.possible
+    line.textContent = {
+      waiting: 'Waiting for a free worker… ', running: 'Processing… ', done: `Processed again ${time(task.ended || 0)}. `,
+      failed: `Processing failed ${time(task.ended || 0)}: ${task.message} `,
+    }[task.state] || (task.possible ? '' : 'Only multibolids with verified times can be processed.')
+    line.className = task.state === 'failed' ? 'bad' : 'muted'
+    if (task.log) line.append(Object.assign(document.createElement('a'), {href: task.log, textContent: 'Log'}))
+    if (active) setTimeout(ask, 2000)
+  }
+  async function ask(options) {
+    try {
+      const response = await fetch(url, options)
+      if (!response.ok) throw new Error(response.status)
+      show(await response.json())
+    } catch {
+      line.textContent = 'The server does not answer.'
+      line.className = 'bad'
+      if (wasActive) setTimeout(ask, 2000)
+      else button.disabled = !token
+    }
+  }
+  button.addEventListener('click', () => {
+    button.disabled = true
+    ask({method: 'POST', headers: {'X-CSRFToken': token}})
+  })
+  ask()
+}
+</script>
 {% endif %}
 <h2>Recordings</h2>
 <ul class="recordings">

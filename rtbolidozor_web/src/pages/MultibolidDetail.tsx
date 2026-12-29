@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 import { observatoriesUrl, previewUrl, type MeteorEvent, type MultiStationEvent, type Observatory, type Page } from '../lib/api'
 import { formatError, multibolidLink, OTHER_COLOR, reflectionOf, sites, stationColors } from '../lib/meteor'
@@ -7,6 +7,7 @@ import { eventsLink, timeSource } from '../lib/timeline'
 import { useJson } from '../lib/useJson'
 import GroupCounts from './GroupCounts'
 import MetadataList from './MetadataList'
+import ProcessAgain from './ProcessAgain'
 import Stars from './Stars'
 import Timing from './Timing'
 import './Multibolid.css'
@@ -87,7 +88,7 @@ function Recording({ event, group, color }: { event: MeteorEvent; group: MultiSt
   )
 }
 
-function Detail({ group }: { group: MultiStationEvent }) {
+function Detail({ group, onProcessed }: { group: MultiStationEvent; onProcessed: () => void }) {
   const { data: observatories, error } = useJson<Observatory[]>(observatoriesUrl)
   const { events, timestamp } = group
   const matches = group.gmn ?? []
@@ -138,6 +139,7 @@ function Detail({ group }: { group: MultiStationEvent }) {
           Data (JSON)
         </a>
       </div>
+      <ProcessAgain key={group.id} id={group.id} onDone={onProcessed} />
       {group.status === 'cancelled' && (
         <Notice>After the time calibration, these recordings no longer belong together.</Notice>
       )}
@@ -197,10 +199,15 @@ function Detail({ group }: { group: MultiStationEvent }) {
 
 export default function MultibolidDetail() {
   const { id = '' } = useParams()
+  const [version, setVersion] = useState(0)
+  const reload = useCallback(() => setVersion((version) => version + 1), [])
   const { data, loading, error } = useJson<Page<MultiStationEvent>>(
     `/api/v1/multiStationEvent/?${new URLSearchParams({ id })}`,
+    version,
   )
-  const group = loading ? undefined : data?.results[0]
+  const found = data?.results[0]
+  // While the same event loads again, its page stays
+  const group = loading && found?.id.toLowerCase() !== id.toLowerCase() ? undefined : found
   // The server answers with the event that this one was merged into
   if (group && group.id.toLowerCase() !== id.toLowerCase()) return <Navigate to={multibolidLink(group.id)} replace />
 
@@ -210,7 +217,7 @@ export default function MultibolidDetail() {
         <Icon name="left" /> All multi-station events
       </Link>
       {group ? (
-        <Detail group={group} />
+        <Detail group={group} onProcessed={reload} />
       ) : (
         <>
           <PageHead title="Multi-station event" />

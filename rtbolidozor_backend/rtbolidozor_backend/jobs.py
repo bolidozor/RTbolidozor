@@ -163,6 +163,7 @@ JOBS = {job.func: job for job in (
     Job('run_meteor_clusterer', 'Find preliminary multibolids', 'From events that are not calibrated yet.', 400),
     Job('match_gmn', 'Match with GMN', 'Pairs recordings with meteor paths from the cameras.', 3500, MatchForm),
     Job('make_reports', 'Make reports', 'Missing and changed reports of multibolids, newest first.', 2300, ReportsForm),
+    Job('remake_report', 'Make one report', '', 900, startable=False),
     Job('generate_statistics', 'Update statistics', 'Numbers for the Statistics page.', 1900),
     Job('index_days', 'Index older days', 'Goes through the storage day by day, and fills in missing durations.', 3500, DaysForm),
     Job('calibrate_days', 'Recompute times and multibolids', 'Calibrates each day from scratch and groups its events again.',
@@ -182,13 +183,14 @@ def title(path):
     return JOBS[name].title if name in JOBS else name
 
 
-def enqueue(name, username, **parameters):
+def enqueue(name, username, task_name=None, **parameters):
+    """`task_name` is for finding the task again; django-q makes one up."""
     job = JOBS[name]
     if name.endswith('_days'):
         parameters['by'] = username     # the next days are put in the queue under the same name
     # Without ack_failure django-q would repeat a failed task every hour until it succeeds
     return async_task(job.path, **parameters, q_options={
-        'timeout': job.timeout, 'ack_failure': True, 'group': f'{GROUP}{username}'[:100]})
+        'timeout': job.timeout, 'ack_failure': True, 'group': f'{GROUP}{username}'[:100], 'task_name': task_name})
 
 
 def is_active(name):

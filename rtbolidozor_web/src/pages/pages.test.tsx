@@ -394,6 +394,63 @@ describe('page of a multi-station event', () => {
     expect(lines()).toEqual([1, 0])
   })
 
+  describe('processing again', () => {
+    const PORTAL = '/portal/multibolid/abc/report/'
+    const allowed = { allowed: true, possible: true, token: 't', state: null }
+    const button = { name: 'Process again' }
+
+    it('is only for staff', async () => {
+      for (const portal of [{ allowed: false }, new Error('gone')]) {
+        const requests = mockApi({ ...answer({}), [PORTAL]: portal })
+        const { unmount } = renderApp('/multibolid/abc')
+        await screen.findByRole('heading', { level: 3, name: 'Station AAA-R1' })
+        await waitFor(() => expect(requests).toContain(PORTAL))
+        await act(async () => {})
+        expect(screen.queryByRole('button', button)).not.toBeInTheDocument()
+        unmount()
+      }
+    })
+
+    it('follows the task and shows the new report', async () => {
+      const answers: Record<string, unknown> = { ...answer({ doppler_stations: 0 }), [PORTAL]: allowed }
+      const requests = mockApi(answers)
+      renderApp('/multibolid/abc')
+      const start = await screen.findByRole('button', button)
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        answers[PORTAL] = { ...allowed, state: 'waiting', log: '/portal/tasks/detail/1/' }
+        fireEvent.click(start)
+        expect(await screen.findByText(/Waiting for a free worker/)).toBeInTheDocument()
+        expect(start).toBeDisabled()
+        answers[PORTAL] = { ...allowed, state: 'running', log: '/portal/tasks/detail/1/' }
+        await act(() => vi.advanceTimersByTimeAsync(2000))
+        expect(await screen.findByText(/Processing…/)).toBeInTheDocument()
+        expect(screen.getByRole('link', { name: 'Log' })).toHaveAttribute('href', '/portal/tasks/detail/1/')
+        Object.assign(answers, answer({ doppler_stations: 2 }), { [PORTAL]: { ...allowed, state: 'done', ended: '2026-12-29T12:00:00Z' } })
+        await act(() => vi.advanceTimersByTimeAsync(2000))
+        expect(await screen.findByText(/Processed again 2026-12-29 12:00:00 UTC/)).toBeInTheDocument()
+        await waitFor(() => expect(screen.getByText('Doppler measured').parentElement).toHaveTextContent('2 of 2'))
+        expect(start).toBeEnabled()
+        const asked = requests.length
+        await act(() => vi.advanceTimersByTimeAsync(10_000))
+        expect(requests).toHaveLength(asked)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('says why it failed and when it is not possible', async () => {
+      mockApi({ ...answer({}), [PORTAL]: { ...allowed, state: 'failed', ended: '2026-12-29T12:00:00Z', message: 'The storage is not mounted' } })
+      const { unmount } = renderApp('/multibolid/abc')
+      expect(await screen.findByText(/Processing failed .*: The storage is not mounted/)).toBeInTheDocument()
+      unmount()
+      mockApi({ ...answer({ status: 'preliminary' }), [PORTAL]: { ...allowed, possible: false } })
+      renderApp('/multibolid/abc')
+      expect(await screen.findByRole('button', button)).toBeDisabled()
+      expect(screen.getByText(/Only events with verified times/)).toBeInTheDocument()
+    })
+  })
+
   it('draws only the expected shift until the report is made or when it cannot be loaded', async () => {
     const chart = { name: 'Doppler shift at all stations' }
     mockApi(answer({ gmn: [gmnMatch([a, b])], report: null }))

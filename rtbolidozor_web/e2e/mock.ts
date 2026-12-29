@@ -79,6 +79,7 @@ export async function mockBackend(page: Page) {
     route.fulfill({ contentType: 'image/svg+xml', body: PREVIEW }),
   )
   await page.route(/report\.json/, (route) => route.fulfill({ json: { ...meteorReport(heard, true), zero: new Date(START + 1000).toISOString() } }))
+  await page.route(/\/portal\/multibolid\/.*\/report\//, (route) => route.fulfill({ json: { allowed: true, possible: true, state: null, token: 'x' } }))
   await page.route(/\/api\/v1\//, (route) => {
     const url = new URL(route.request().url())
     const name = url.pathname.split('/')[3]

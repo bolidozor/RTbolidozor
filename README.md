@@ -66,6 +66,10 @@ finished. Every staff account can start and stop tasks.
 The worker runs `manage.py worker`, which is the queue (`qcluster`) with the reports for this page. When it does not
 report, the page says so.
 
+**One multibolid:** staff can process a single multibolid again with the button "Process again" on its page on the web and
+in the portal. It makes the report anew even when it is finished, and it does not wait for `make_reports`, which uses
+only one worker of the queue.
+
 **Logs:** the page of a task shows what the task prints, also while it runs. The worker keeps one file per task in
 `/data/task_logs` (on the server `/data/bolidozor/django/task_logs`) and copies all of them to `docker logs`. A log over
 2 MB loses its beginning. Logs are deleted after 30 days, or when the queue forgets the task: it keeps the last 250

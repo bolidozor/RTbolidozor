@@ -17,7 +17,7 @@ import pandas as pd
 
 import redis as redis_lib
 from django.db.models import Prefetch, Q
-from . import gmn, multibolids, reports
+from . import gmn, head_counts, multibolids, reports
 from .annual_profile import annual_profile
 from .notifications import check_alerts
 from .models import Snapshot, File, Event, Station, MultiStationEvent
@@ -28,6 +28,9 @@ from .worker_state import process_key
 from astropy.io import fits
 
 _redis = redis_lib.Redis(host='redis', port=6379, db=0)
+
+
+REPORT_WAIT = 300           # [s] nez jiny proces dodela tentyz balicek
 
 
 @contextmanager
@@ -333,6 +336,26 @@ def make_reports(budget=None, processes=None):
         if done.returncode:
             raise RuntimeError(f'make_reports: {done.stdout[-2000:]}')
         return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def remake_report(multibolid):
+    """Znovu zpracuje jeden multibolid, i kdyz ma hotovy balicek. Pousti se tlacitkem na jeho strance.
+
+    Hromadny make_reports jede v jednom workeru, takze tahle uloha na nej neceka.
+    """
+    if not os.path.isdir(reports.STORAGE_PROOF):
+        raise RuntimeError('The storage is not mounted')
+    row = MultiStationEvent.objects.filter(pk=multibolid, status='precise').first()
+    if not row:
+        raise RuntimeError('The event was cancelled, or its times are not verified yet')
+    began = time.monotonic()
+    while reports.make(row, force=True) is None:    # prave ho dela make_reports
+        if time.monotonic() - began > REPORT_WAIT:
+            raise RuntimeError('Another process has been working on this event for too long')
+        time.sleep(1)
+    heads = head_counts.store(row)
+    print(f'Head echo measured at {heads} stations, {time.monotonic() - began:.1f} s', flush=True)
+    return {'stations_with_head_echo': heads}
 
 
 def run_meteor_clusterer():

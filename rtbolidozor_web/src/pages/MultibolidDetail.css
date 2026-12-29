@@ -9,6 +9,19 @@
   h4 {
     margin: 0;
   }
+  .process-again {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+
+    p {
+      overflow-wrap: anywhere;
+    }
+    .bad {
+      color: var(--bad);
+    }
+  }
   .station-dot {
     display: inline-block;
     width: 12px;

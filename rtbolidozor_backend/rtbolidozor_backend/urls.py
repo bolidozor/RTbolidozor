@@ -44,6 +44,7 @@ portal_urls = [
     path('', RedirectView.as_view(url='/portal/data/multibolids/'), name='portal'),
     path('data/<str:name>/', portal.table, name='data'),
     path('multibolid/<uuid:pk>/', portal.multibolid, name='multibolid'),
+    path('multibolid/<uuid:pk>/report/', portal.multibolid_report, name='multibolid_report'),
     path('tasks/', portal.jobs_page, name='tasks'),
     path('tasks/live/', portal.live, name='tasks_live'),
     path('tasks/start/<str:name>/', portal.start, name='tasks_start'),

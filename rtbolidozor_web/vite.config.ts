@@ -14,6 +14,7 @@ export default defineConfig({
       '/f.png': proxy,
       '/js9': proxy,
       '/storage': proxy,
+      '/portal': proxy,
       '/ws': { ...proxy, ws: true },
     },
   },
