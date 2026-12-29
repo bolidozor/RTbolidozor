@@ -47,6 +47,7 @@ HEAD_OVER_NOISE = 1.5
 SPEED_TOLERANCE = 0.05
 
 RECENT_NIGHTS = 7
+CHANGED_NIGHTS = 30                     # tak daleko zpet se noc paruje znovu, kdyz GMN zmeni soubory
 CHANCE_SHIFTS = (-26, -19, -13, -8, -5, 5, 8, 13, 19, 26)   # [min]
 NIGHTS_KEY = 'gmn_nights'
 DEFAULT_ALTITUDE = 400.0
@@ -409,7 +410,10 @@ def match_night(night, trajectories, places=None):
 # --- ktere noci pocitat ----------------------------------------------------------------
 
 def nights_to_match(now, done, files):
-    """Poslednich 7 noci a starsi, kde se od posledniho parovani zmenily multibolidy nebo soubory GMN."""
+    """Poslednich 7 noci, noci posledniho mesice se zmenenymi soubory GMN a vsechny se zmenenymi multibolidy.
+
+    Zmeny se pocitaji od posledniho parovani noci.
+    """
     today = (now - timedelta(hours=12)).date()
     nights = [today - timedelta(days=i) for i in range(RECENT_NIGHTS)]
     oldest = today - timedelta(days=RECENT_NIGHTS)
@@ -423,7 +427,7 @@ def nights_to_match(now, done, files):
              if f'{night}' not in done or at > datetime.fromisoformat(done[f'{night}']['checked_at'])}
     for name, row in done.items():
         night = datetime.strptime(name, '%Y-%m-%d').date()
-        if night < nights[-1] and row.get('files') != _file_times(night, files):
+        if RECENT_NIGHTS <= (today - night).days < CHANGED_NIGHTS and row.get('files') != _file_times(night, files):
             older.add(night)
     return nights + sorted(older - set(nights), reverse=True)
 

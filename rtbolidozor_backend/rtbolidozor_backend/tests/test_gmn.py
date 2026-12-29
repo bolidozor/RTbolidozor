@@ -336,15 +336,15 @@ class MatchTest(TestCase):
         self.assertIn('CC BY 4.0', lines[0])
 
     def test_nights(self):
-        now = datetime(2026, 9, 20, 9, tzinfo=timezone.utc)
+        now = datetime(2026, 9, 11, 9, tzinfo=timezone.utc)
         files = {date(2026, 8, 12): [('a', '1')], date(2026, 8, 13): [('b', '1')], date(2026, 8, 16): [('c', '1')]}
         checked = {'checked_at': '2026-08-13T00:00:00+00:00'}
         # 12. srpna se soubor zmenil, 13. srpna ne a 14. srpna pribyl dalsi
         done = {'2026-08-12': {**checked, 'files': ['1', '0']}, '2026-08-13': {**checked, 'files': ['1', '1']},
-                '2026-08-14': {**checked, 'files': ['1']}}
+                '2026-08-14': {**checked, 'files': ['1']}, '2026-08-11': checked}      # 11. srpna je uz moc stare
         event = MultiStationEvent.objects.create(timestamp=datetime(2026, 9, 1, 2, tzinfo=timezone.utc), changed_at=now)
         nights = gmn.nights_to_match(now, done, files)
-        self.assertEqual(nights, [date(2026, 9, 19) - timedelta(days=i) for i in range(7)] + [date(2026, 8, 31), date(2026, 8, 14), NIGHT])
+        self.assertEqual(nights, [date(2026, 9, 10) - timedelta(days=i) for i in range(7)] + [date(2026, 8, 31), date(2026, 8, 14), NIGHT])
         done['2026-08-31'] = {'checked_at': now.isoformat(), 'files': []}
         self.assertNotIn(date(2026, 8, 31), gmn.nights_to_match(now, done, files))
         event.changed_at = now + timedelta(hours=1)
@@ -364,25 +364,25 @@ class MatchTest(TestCase):
                 return gmn.match_recent(now=now)
         now = T0 + timedelta(hours=12)
         run('13-Aug-2026 07:00', row())
-        now = T0 + timedelta(days=100)
+        now = T0 + timedelta(days=29)
         MultiStationEvent.objects.update(changed_at=T0)
         self.assertNotIn('2026-08-12', run('13-Aug-2026 07:00', row(shower='SDA')))
 
         with patch.object(gmn, '_measure') as measure:
-            self.assertIn('2026-08-12', run('27-Nov-2026 14:48', row(shower='SDA', cameras=7)))
+            self.assertIn('2026-08-12', run('07-Sep-2026 14:48', row(shower='SDA', cameras=7)))
         measure.assert_not_called()
         match = GmnMatch.objects.get()
         self.assertEqual((match.trajectory.shower, match.trajectory.cameras), ('SDA', 7))
 
         MultiStationEvent.objects.update(changed_at=T0)
         inputs, multibolid = match.inputs, match.multibolid
-        run('28-Nov-2026 14:48', row(speed=59.0))
+        run('08-Sep-2026 14:48', row(speed=59.0))
         match = GmnMatch.objects.get()
         self.assertEqual((match.trajectory.initial_speed, match.multibolid), (59.0, multibolid))
         self.assertNotEqual(match.inputs, inputs)
 
         # Drahu GMN zrusila a zustala jina, kterou nikdo z nas neslysel
-        run('29-Nov-2026 14:48', row(identifier='B', when=T0 + timedelta(hours=1)))
+        run('09-Sep-2026 14:48', row(identifier='B', when=T0 + timedelta(hours=1)))
         self.assertFalse(GmnMatch.objects.exists() or GmnTrajectory.objects.exists())
 
     def test_download_and_outage(self):
