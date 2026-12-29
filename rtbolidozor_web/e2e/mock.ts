@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { MeteorEvent } from '../src/lib/api'
-import { event, gmnMatch, group, meteorReport, observatory, page as pageOf, rating, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
+import { event, gmnMatch, group, meteorReport, reportMarks, observatory, page as pageOf, rating, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../src/test/data'
 
 const NAMES = ['OBSUPICE-R6', 'OBSUPICE-R7', 'SVAKOV-R12', 'ZEBRAK-R4', 'NACHODSKO-R5', 'VALMEZ-R1', 'uFLU-R1']
 const PLACES = [
@@ -80,6 +80,7 @@ export async function mockBackend(page: Page) {
   )
   await page.route(/report\.json/, (route) => route.fulfill({ json: { ...meteorReport(heard, true), zero: new Date(START + 1000).toISOString() } }))
   await page.route(/\/portal\/multibolid\/.*\/report\//, (route) => route.fulfill({ json: { allowed: true, possible: true, state: null, token: 'x' } }))
+  await page.route(/marks\.json/, (route) => route.fulfill({ json: reportMarks(heard) }))
   await page.route(/\/api\/v1\//, (route) => {
     const url = new URL(route.request().url())
     const name = url.pathname.split('/')[3]

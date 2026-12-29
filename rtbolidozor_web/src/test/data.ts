@@ -1,3 +1,4 @@
+import type { ReportMarks } from '../lib/marks'
 import type { MeteorReport, ReportStation } from '../lib/report'
 import type {
   DataFile,
@@ -107,6 +108,21 @@ export function meteorReport(events: MeteorEvent[], cameras = false): MeteorRepo
   return {
     id: 'abc', made_at: '2026-12-28T10:00:00+00:00', zero: '2026-08-12T00:54:41+00:00', stations,
     cameras: cameras ? { identifier: '20260812005441_SVviP', speed: 60.3, time_shift: -0.543 } : null,
+  }
+}
+
+export const MARKS_URL = REPORT_URL.replace('report.json', 'marks.json')
+
+/** Marks to `meteorReport`: every next station hears the switches 0.1 ms later, the second one has no GPS time. */
+export function reportMarks(events: MeteorEvent[]): ReportMarks {
+  return {
+    first: 0.6, period: 1.6,
+    stations: events.map(({ id, station }, i) => ({
+      station: station.identifier, name: station.name, event: id, gps: i !== 1, direct: 2.4,
+      switches: i === 1 ? [] : [0.6, 2.2].map((grid) => ({ grid, delay: 2.9 + 0.1 * i + grid / 100, error: 0.012, trusted: true })),
+      late: null, lost: i ? [] : [0.9, 1.4], marks: [], pulses: i ? [] : [0.2, 0.3, 3.1],
+      picture: { begin: -0.5 - 0.2 * i, end: 5, low: -1000, high: 3500, decibels: [-3.6, 30.4], file: `${station.identifier}_whole.webp` },
+    })),
   }
 }
 

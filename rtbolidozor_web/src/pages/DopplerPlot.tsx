@@ -20,8 +20,10 @@ export function path(points: [number, number][], { x, y }: Scale): string {
 
 interface Props {
   label: string
-  /** The whole range; the picture covers exactly this. */
+  /** The whole range. */
   extent: Extent
+  /** The part of the range that the picture covers, when it is not all of it. */
+  covered?: { begin: number; end: number }
   picture?: string
   /** Loudness of black and white in the picture. */
   decibels?: Decibels
@@ -33,7 +35,7 @@ interface Props {
 }
 
 /** Doppler shift against time. Dragging sideways zooms, pointing reads the values. */
-export default function DopplerPlot({ label, extent, picture, decibels, height, zoom, onZoom, children }: Props) {
+export default function DopplerPlot({ label, extent, covered = extent, picture, decibels, height, zoom, onZoom, children }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const clip = useId()
   const colors = useId()
@@ -118,9 +120,9 @@ export default function DopplerPlot({ label, extent, picture, decibels, height, 
           {picture && (
             <image
               href={picture}
-              x={scale.x(extent.begin)}
+              x={scale.x(covered.begin)}
               y={TOP}
-              width={scale.x(extent.end) - scale.x(extent.begin)}
+              width={scale.x(covered.end) - scale.x(covered.begin)}
               height={bottom - TOP}
               preserveAspectRatio="none"
               filter={`url(#${colors})`}

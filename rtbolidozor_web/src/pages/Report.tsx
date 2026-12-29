@@ -5,16 +5,20 @@ import {
   bestMeasurement, CAMERA_COLOR, cameraPieces, fittedLine, formatSlope, hasPreciseTime, METHOD_COLORS,
   METHOD_NAMES, METHODS, type MeteorReport, type Method, type ReportStation,
 } from '../lib/report'
+import { SWITCH_COLOR, type ReportMarks } from '../lib/marks'
 import { useJson } from '../lib/useJson'
 import { GRADIENT, SCALE } from '../lib/viridis'
 import HeadChart, { ExpectedHead } from './HeadChart'
 import DopplerPlot, { path, type Scale, type Zoom } from './DopplerPlot'
+import Marks, { MarkLines } from './Marks'
 import './Report.css'
 import Timing from './Timing'
 import { Notice } from './ui'
 
 const WHOLE: Zoom = [0, 1]
-type Layer = Method | 'cameras'
+type Layer = Method | 'cameras' | 'switches'
+const LAYER_NAMES: Record<Layer, string> = { ...METHOD_NAMES, cameras: 'Cameras', switches: 'GRAVES switches' }
+const LAYER_COLORS: Record<Layer, string> = { ...METHOD_COLORS, cameras: CAMERA_COLOR, switches: SWITCH_COLOR }
 
 function CameraCurve({ station, scale }: { station: ReportStation; scale: Scale }) {
   return cameraPieces(station.cameras?.curve ?? []).map(({ seen, points }, i) => (
@@ -35,8 +39,9 @@ function Measured({ station, method, scale, dots }: { station: ReportStation; me
   )
 }
 
-function StationRow({ station, folder, version, color, layers, separate, zoom, onZoom }: {
+function StationRow({ station, marks, folder, version, color, layers, separate, zoom, onZoom }: {
   station: ReportStation
+  marks: ReportMarks | null
   folder: string
   version: string
   color?: string
@@ -62,6 +67,16 @@ function StationRow({ station, folder, version, color, layers, separate, zoom, o
         >
           {(scale) => (
             <>
+              {marks && (
+                <MarkLines
+                  marks={marks}
+                  station={marks.stations.find((other) => other.event === station.event)}
+                  extent={pictures}
+                  scale={scale}
+                  switches={layers.has('switches')}
+                  receiver={layers.has('switches')}
+                />
+              )}
               {layers.has('cameras') && <CameraCurve station={station} scale={scale} />}
               {methods.filter((method) => layers.has(method)).map((method) => (
                 <Measured key={method} station={station} method={method} scale={scale} dots={methods.length === 1} />
@@ -159,6 +174,8 @@ export default function Report({ url, group, colors, names, match }: Props) {
     const [address, query] = url.split('?')
     return [address.slice(0, address.lastIndexOf('/') + 1), query ? `?${query}` : '']
   }, [url])
+  // It can be missing in reports made before the end of 2026, so an error is not shown
+  const { data: marks } = useJson<ReportMarks>(`${folder}marks.json${version}`)
   if (!report) {
     if (!error) return <Notice>Loading the report…</Notice>
     return (
@@ -175,7 +192,9 @@ export default function Report({ url, group, colors, names, match }: Props) {
     )
   }
 
-  const layers: Layer[] = report.cameras ? [...METHODS, 'cameras'] : [...METHODS]
+  const layers: Layer[] = [...METHODS]
+  if (report.cameras) layers.push('cameras')
+  if (marks) layers.push('switches')
   const visible = new Set(layers.filter((layer) => !hidden.includes(layer)))
   const heard = report.stations.some(bestMeasurement)
 
@@ -203,8 +222,8 @@ export default function Report({ url, group, colors, names, match }: Props) {
             aria-pressed={visible.has(layer)}
             onClick={() => setHidden(hidden.includes(layer) ? hidden.filter((h) => h !== layer) : [...hidden, layer])}
           >
-            <span className="station-dot" style={{ background: layer === 'cameras' ? CAMERA_COLOR : METHOD_COLORS[layer] }} aria-hidden="true" />{' '}
-            {layer === 'cameras' ? 'Cameras' : METHOD_NAMES[layer]}
+            <span className="station-dot" style={{ background: LAYER_COLORS[layer] }} aria-hidden="true" />{' '}
+            {LAYER_NAMES[layer]}
           </button>
         ))}
         <button type="button" onClick={() => setSeparate(!separate)}>
@@ -223,6 +242,7 @@ export default function Report({ url, group, colors, names, match }: Props) {
         <StationRow
           key={station.event}
           station={station}
+          marks={marks}
           folder={folder}
           version={version}
           color={colors[station.station]}
@@ -232,6 +252,7 @@ export default function Report({ url, group, colors, names, match }: Props) {
           onZoom={setZoom}
         />
       ))}
+      {marks && <Marks report={report} marks={marks} folder={folder} version={version} colors={colors} />}
       <p className="muted">
         Times are in seconds from {report.zero.slice(11, 19)} UTC. Drag sideways in a picture to zoom in, double click to
         return. Errors are statistical only. Made {formatDate(report.made_at)}.

@@ -121,6 +121,7 @@ class HeadEchoTest(SimpleTestCase):
 class Storage:
     """Uloziste v docasne slozce a multibolidy s umelymi nahravkami."""
     CROSSINGS = {'AAA-R1': 1.40, 'BBB-R1': 1.45, 'CCC-R1': 1.43}
+    DELAY = .0030       # [s] prepnuti GRAVES, o neco pozdeji nez po prime ceste
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -132,7 +133,7 @@ class Storage:
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def multibolid(self, when=T0, silent=('CCC-R1',), status='precise'):
+    def multibolid(self, when=T0, silent=('CCC-R1',), status='precise', switch=False):
         events = []
         for i, (name, crossing) in enumerate(self.CROSSINGS.items()):
             observatory, _ = Observatory.objects.get_or_create(identifier=name[:3], defaults={
@@ -140,6 +141,9 @@ class Storage:
             station, _ = Station.objects.get_or_create(identifier=name, defaults={
                 'name': name, 'location': '', 'observatory': observatory})
             signal = echo(96000, 3, crossing, 8800, level=0 if name in silent else .6, seed=i)
+            if switch and name not in silent:       # druha pulka zaznamu ma jinou amplitudu i fazi
+                late = -when.timestamp() % 1.6 + self.DELAY
+                signal[round((late + 1.6 * (late < crossing)) * 96000):] *= .5j
             signal *= np.exp(2j * np.pi * GRAVES_OFFSET / 96000 * np.arange(len(signal)))
             base = f'{when:%Y%m%d%H%M%S}000_{name}'
             path = os.path.join(self.directory, f'{base}_raws.fits')
@@ -187,7 +191,8 @@ class PackageTest(Storage, TestCase):
             crossing = station['head']['methods']['iq']['crossing']
             self.assertAlmostEqual(crossing, self.CROSSINGS[station['station']] - 1, delta=.004)
         folder = os.path.join(self.target, reports.directory(multibolid))
-        expected = {'report.json'} | {name for s in content['stations'] for name in s['pictures']['files'].values()}
+        expected = {'report.json', 'marks.json'} | {f'{name}_whole.webp' for name in self.CROSSINGS} | {
+            name for s in content['stations'] for name in s['pictures']['files'].values()}
         self.assertEqual(set(os.listdir(folder)), expected)
 
         # Median sumu je 2 dB nad cernou a stopa u nosne nezeslabne, i kdyz trva vetsinu nahravky
@@ -207,6 +212,44 @@ class PackageTest(Storage, TestCase):
         multibolid.events.remove(multibolid.events.get(station='CCC-R1'))
         self.assertTrue(reports.make(multibolid))
         self.assertFalse([name for name in os.listdir(folder) if name.startswith('CCC')])
+
+    def test_marks_are_made_without_the_rest_of_the_report(self):
+        multibolid = self.multibolid(switch=True)
+        reports.make(multibolid)
+        folder = os.path.join(self.target, reports.directory(multibolid))
+        zero = datetime.fromisoformat(self.read(multibolid)['zero']).timestamp()
+
+        def marks():
+            with open(os.path.join(folder, 'marks.json')) as f:
+                return json.load(f)
+        content = marks()
+        first, second, silent = content['stations']
+        self.assertEqual(silent['switches'], [])
+        for station in (first, second):
+            switch, = station['switches']
+            self.assertTrue(switch['trusted'])
+            self.assertAlmostEqual((zero + switch['grid'] + .8) % 1.6, .8, delta=.001)
+            self.assertAlmostEqual(switch['delay'], self.DELAY * 1000, delta=.03)
+            self.assertAlmostEqual((switch['grid'] - content['first'] + .8) % 1.6, .8, delta=.001)
+            self.assertIsNone(station['late'])
+        with Image.open(os.path.join(folder, first['picture']['file'])) as picture:
+            self.assertAlmostEqual(picture.width * 120 / RATE, 3, delta=.05)
+
+        with patch.object(reports, 'build', side_effect=AssertionError('report se nema delat znovu')):
+            self.assertFalse(reports.make(multibolid))
+            for change in (lambda: os.remove(os.path.join(folder, 'marks.json')), lambda: None):
+                change()
+                with patch.object(reports, 'MARKS_VERSION', 2):
+                    self.assertTrue(reports.make(multibolid))
+                    self.assertFalse(reports.make(multibolid))
+                self.assertTrue(reports.make(multibolid))
+        self.assertEqual(marks()['stations'], content['stations'])
+        self.assertTrue(os.path.exists(os.path.join(folder, 'AAA-R1_iq.webp')))
+
+        # Bez GPS jeden skok nestaci, muze to byt cokoli
+        Event.objects.filter(station='BBB-R1').update(time_source='ntp', time_error=.1)
+        reports.make(multibolid)
+        self.assertEqual([len(s['switches']) for s in marks()['stations']], [1, 0, 0])
 
     def test_counts_stations_with_a_measured_head(self):
         multibolid = self.multibolid()
@@ -275,7 +318,7 @@ class PackageTest(Storage, TestCase):
             made.append(multibolid.pk)
             folder = os.path.join(self.target, reports.directory(multibolid))
             os.makedirs(folder, exist_ok=True)
-            for name in ('report.json', 'AAA-R1_iq.webp'):
+            for name in ('report.json', 'marks.json', 'AAA-R1_iq.webp'):
                 with open(os.path.join(folder, name), 'w') as f:
                     f.write('{}')
             return True
@@ -290,6 +333,13 @@ class PackageTest(Storage, TestCase):
         now = datetime.now(timezone.utc)
         MultiStationEvent.objects.filter(pk__in=[old[2].pk, old[0].pk]).update(changed_at=now)
         self.assertEqual(self.run_recent()[1], [old[0].pk, old[2].pk])
+
+    def test_report_without_marks_waits_for_them(self):
+        multibolid = self.multibolid()
+        self.run_recent()
+        os.remove(os.path.join(self.target, reports.directory(multibolid), 'marks.json'))
+        self.assertEqual(self.run_recent()[1], [multibolid.pk])
+        self.assertEqual(self.run_recent()[1], [])
 
     def test_what_did_not_fit_waits_and_a_failure_is_not_repeated_at_once(self):
         events = [self.multibolid(T0 - timedelta(days=d)) for d in range(3)]

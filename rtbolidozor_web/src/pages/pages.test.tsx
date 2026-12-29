@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { MultiStationEvent } from '../lib/api'
-import { event, gmnMatch, group, meteorReport, observatory, page, rating, REPORT_URL, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
+import { event, gmnMatch, group, MARKS_URL, meteorReport, observatory, page, rating, REPORT_URL, reportMarks, snapshot, station, stationSnapshots, stats, timeStatistics } from '../test/data'
 import { mockApi, renderApp } from '../test/render'
 
 // jsdom cannot draw SVG charts; the chart data has its own tests.
@@ -449,6 +449,30 @@ describe('page of a multi-station event', () => {
       expect(await screen.findByRole('button', button)).toBeDisabled()
       expect(screen.getByText(/Only events with verified times/)).toBeInTheDocument()
     })
+  })
+
+  it('compares when the switches of GRAVES came to the stations', async () => {
+    const heard = [a, b, event(3, '2026-12-27T10:15:09Z', station('CCC-R1'))]
+    mockApi({ ...answer({ report: REPORT_URL }), [REPORT_URL]: meteorReport(heard), [MARKS_URL]: reportMarks(heard) })
+    renderApp('/multibolid/abc')
+    const section = within(await screen.findByRole('region', { name: 'Switches of the GRAVES beam' }))
+    expect(section.getByText('compared with this one').closest('li')).toHaveTextContent('Station AAA-R1')
+    expect(section.getByText('+0.200 ± 0.017 ms, path +60 km').closest('li')).toHaveTextContent('Station CCC-R1')
+    expect(section.getByText(/not comparable here: Station BBB-R1/)).toBeInTheDocument()
+    expect(section.getByRole('columnheader', { name: '00:54:41.6' })).toBeInTheDocument()
+    expect(section.getByRole('row', { name: /CCC-R1/ })).toHaveTextContent('+3.106 ms+3.122 ms')
+
+    const picture = section.getByRole('img', { name: 'Whole recording, Station AAA-R1' })
+    expect(picture.querySelector('image')).toHaveAttribute('href', '/storage/multibolids/2026/12/abc/AAA-R1_whole.webp?v=1')
+    const count = (kind: string) => picture.querySelectorAll(kind).length
+    expect(['.switch', '.grid', 'path.lost', 'path.pulse'].map(count)).toEqual([2, 1, 2, 3])
+    await userEvent.click(section.getByRole('button', { name: 'Marks of the receivers' }))
+    expect(['.switch', 'path.lost', 'path.pulse'].map(count)).toEqual([2, 0, 0])
+
+    const head = screen.getByRole('img', { name: 'All methods, Station AAA-R1' })
+    expect(head.querySelectorAll('.switch')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'GRAVES switches' }))
+    expect(head.querySelectorAll('.switch')).toHaveLength(0)
   })
 
   it('draws only the expected shift until the report is made or when it cannot be loaded', async () => {

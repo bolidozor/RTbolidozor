@@ -1,0 +1,89 @@
+.report {
+  .marks {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .switch path {
+    stroke: #ff6a3d;
+    stroke-width: 2;
+    fill: none;
+  }
+  .switch.weak path {
+    stroke-width: 1.5;
+    stroke-dasharray: 2 3;
+  }
+  .switch text {
+    fill: #ff9a78;
+    font-weight: 600;
+  }
+  .grid path {
+    stroke: #fff;
+    stroke-width: 1;
+    stroke-dasharray: 5 4;
+    opacity: 0.65;
+    fill: none;
+  }
+  path.lost {
+    fill: #fff;
+    stroke: #000;
+  }
+  path.gps {
+    fill: #7fe0ff;
+    stroke: #000;
+  }
+  path.pulse {
+    stroke: #fff;
+    fill: none;
+  }
+  .marks-sign {
+    flex: none;
+    border-radius: 3px;
+    background: #30355f;
+  }
+  .marks-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+
+    > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+  }
+  .shifts {
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 4px 12px;
+      padding-block: 6px;
+    }
+    .track {
+      position: relative;
+      flex: 1 0 100%;
+      height: 18px;
+      border-radius: 4px;
+      background: var(--ground);
+    }
+    .delay {
+      position: absolute;
+      top: 3px;
+      width: 12px;
+      height: 12px;
+      margin-left: -6px;
+      border-radius: 50%;
+      opacity: 0.85;
+    }
+    .delay.weak {
+      opacity: 0.4;
+    }
+  }
+  .scale-ends {
+    display: flex;
+    justify-content: space-between;
+    margin-top: -8px;
+    font-size: 0.875rem;
+  }
+}

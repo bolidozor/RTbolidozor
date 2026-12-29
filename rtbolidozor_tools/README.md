@@ -138,6 +138,17 @@ a čas, kdy protne nosnou. Krátká nebo pomalá hlava se hledá i do 900 Hz od 
 začátku stopy. U stanice, kde se nenajde, se hledá ještě jednou podle času a sklonu z jiné stanice
 (`linked` v `report.json`). Rychlost v km/s se počítá jen u meteorů spárovaných s GMN.
 
+Vedle toho je v balíčku `marks.json` s náhlými změnami signálu (`signal_marks.py`) a obrázek celého prohledaného
+úseku každé stanice, dohromady asi 120 KB:
+
+- přepnutí svazku GRAVES každých 1,6 s UTC a zpoždění, se kterým dorazilo ke stanici. Měří se na skoku ozvěny
+  v amplitudě a fázi, takže jen když je v tu chvíli dost silná. `trusted: false` je skok slabý nebo v rozporu
+  s jinou stanicí (rozdíl zpoždění nemůže být větší než vzdálenost stanic). Stanice bez GPS musí mít aspoň dva
+  stejně posunuté skoky, z nich se spočítá i chyba jejích hodin (`late`),
+- ztracené vzorky přijímače, značky GPS po 10 s a krátké rušení, které je jen na jedné stanici.
+
+Tahle část má vlastní `MARKS_VERSION`: po jejím zvýšení se u hotových reportů dopočítá jen ona, asi 3 s na report.
+
 Dělají se jen multibolidy ve stavu `precise`, vždy od nejnovějších: ty, které balíček nemají, a ty, kterým se od
 jeho poslední kontroly změnily nahrávky nebo shoda s GMN. Balíček zrušeného multibolidu se smaže. Jeden report
 trvá asi půl minuty výpočtu. Počítá se jich najednou 8, s nízkou prioritou; jiný počet nastaví proměnná
@@ -151,7 +162,7 @@ docker exec bolidozor-worker python3 manage.py make_reports --budget 1500 --proc
 
 Plánovaný běh se mezitím přeskočí.
 
-Všechno znovu, po změně výpočtu: zvýšit `VERSION` v `reports.py`.
+Všechno znovu, po změně výpočtu: zvýšit `VERSION` v `reports.py`. Jeden report znovu: `reports.make(multibolid, force=True)`.
 
 ### Oprava začátků starých snímků
 

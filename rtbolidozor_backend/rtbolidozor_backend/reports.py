@@ -1,7 +1,8 @@
 """Balicky dat, ze kterych web kresli report multibolidu.
 
 Balicek je slozka <rok>/<mesic>/<id multibolidu>/ v REPORTS_DIR na ulozisti: report.json s merenim
-hlavy tremi metodami a obrazky spektrogramu kazde stanice. Ven ho dava nginx serveru spolu
+hlavy tremi metodami, marks.json s prepnutimi GRAVES a znackami prijimacu a obrazky spektrogramu kazde
+stanice. Ven ho dava nginx serveru spolu
 s ostatnimi daty. Pocita se predem na pozadi (tasks.make_reports) a da se kdykoliv vyrobit znovu.
 """
 import glob
@@ -22,8 +23,9 @@ from django.db import connection
 from django.db.models import Prefetch
 from PIL import Image
 
-from . import gmn, head_echo, report_process
+from . import gmn, head_echo, report_process, signal_marks
 from .gmn_doppler import RATE, cut_out
+from .gmn_geometry import GRAVES, LIGHT_SPEED, ecef
 from .models import CachedStats, GmnMatch, GmnRecording, MultiStationEvent, RecordingTime
 from .multibolids import CALIBRATED
 
@@ -33,6 +35,7 @@ STORAGE_PROOF = '/storage/support/rmob'     # je na ulozisti; bez nej neni pripo
 GROUP = 1005                                # bolidozor
 
 VERSION = 3                                 # po zmene vypoctu se balicky delaji znovu
+MARKS_VERSION = 1                           # totez jen pro marks.json, na zbytek balicku se nesahne
 STATE_KEY = 'reports'
 LOCK_KEY = 7302614                          # zamek celeho behu, rucniho i planovaneho
 
@@ -46,6 +49,9 @@ TRY_AGAIN = timedelta(days=1)               # za jak dlouho zkusit znovu balicek
 AFTER = .25                                 # [s] stopy za prusecikem s nosnou
 DECIBELS = -3.6, 30.4                       # od 2 dB pod do 32 dB nad median sumu, web to obarvi
 PICTURE_STEP = 36
+WHOLE_SHIFTS = -1000.0, 3500.0              # [Hz] rozsah obrazku celeho prohledaneho useku
+WHOLE_NAME = '_whole.webp'
+GPS_ERROR = 1e-3                            # [s] s horsim casem se zpozdeni prepnuti nemeri
 ECHO_WINDOW, ECHO_STEP = 512, 120           # [vzorky] okno 21 ms, krok 5 ms
 ECHO_BAND = 100.0                           # [Hz] na obe strany od nosne
 ECHO_NOISE = -3000.0, -1000.0               # [Hz] pod nosnou hlava byva az po pruseciku a slaba
@@ -317,15 +323,27 @@ def _camera_curve(match, row, shift, zero, best, start):
     return result
 
 
-def build(multibolid, events=None, match=None, timings=None):
-    """(obsah report.json bez data vyroby, {jmeno souboru: obrazek})"""
-    events = events if events is not None else _events(multibolid)
-    match = match or _match(multibolid)
-    timings = timings if timings is not None else _timings(events)
+def load(events, match, timings):
+    """Zaznamy vsech stanic nactene z uloziste."""
     rows = {r.event_id: r for r in match.recordings.all()} if match else {}
     stations = [Station(e, timings.get(e.pk), rows.get(e.pk)) for e in events]
     for s in stations:
         s.load()
+    return stations
+
+
+def _prefix(event, events):
+    """Zacatek jmen obrazku. Kdyby stanice mela v multibolidu dva zaznamy, nesmi se jejich obrazky prepsat."""
+    twice = sum(e.station_id == event.station_id for e in events) > 1
+    return f'{event.station_id}-{event.pk}' if twice else event.station_id
+
+
+def build(multibolid, events=None, match=None, timings=None, stations=None):
+    """(obsah report.json bez data vyroby, {jmeno souboru: obrazek})"""
+    events = events if events is not None else _events(multibolid)
+    match = match or _match(multibolid)
+    timings = timings if timings is not None else _timings(events)
+    stations = stations or load(events, match, timings)
     find_heads(stations)
 
     measured = [s for s in stations if s.line]
@@ -364,9 +382,7 @@ def build(multibolid, events=None, match=None, timings=None):
             begin, end = center - before, center + AFTER
             images = pictures(s.signal, begin - s.start, end - s.start, s.best.slope if s.best else slope)
             if images:
-                # Kdyby stanice mela v multibolidu dva zaznamy, nesmi se jejich obrazky prepsat
-                twice = sum(e.station_id == event.station_id for e in events) > 1
-                prefix = f'{event.station_id}-{event.pk}' if twice else event.station_id
+                prefix = _prefix(event, events)
                 names = {method: f'{prefix}_{method}.webp' for method in images}
                 files.update({names[method]: image for method, image in images.items()})
                 item['pictures'] = {'begin': round(begin - zero, 4), 'end': round(end - zero, 4),
@@ -378,6 +394,61 @@ def build(multibolid, events=None, match=None, timings=None):
         'cameras': match and {'identifier': match.trajectory_id, 'speed': match.trajectory.initial_speed,
                               'time_shift': round(shift, 4) if shifts else None},
         'stations': result}, files
+
+
+def _whole_picture(signal):
+    centers = np.arange(ECHO_WINDOW // 2, len(signal) - ECHO_WINDOW // 2, ECHO_STEP)
+    frequencies, power = head_echo.plain_power(signal, centers, ECHO_WINDOW, one_noise=True)
+    rows = (frequencies >= WHOLE_SHIFTS[0]) & (frequencies <= WHOLE_SHIFTS[1])
+    return _picture(power[:, rows][:, ::2], DECIBELS)
+
+
+def build_marks(stations, zero, inputs):
+    """(obsah marks.json bez data vyroby, {jmeno souboru: obrazek}); zero je unixovy cas nuly v report.json"""
+    events = [s.event for s in stations]
+    result, files, found, places, directs = [], {}, [], [], []
+    for s in stations:
+        event = s.event
+        item = {'station': event.station_id, 'name': event.station.name, 'event': event.pk,
+                'gps': event.time_source in ('gps', 'gps_interp') and (event.time_error or 0) <= GPS_ERROR,
+                'direct': None, 'switches': [], 'late': None, 'lost': [], 'marks': [], 'pulses': [], 'picture': None}
+        result.append(item)
+        places.append(ecef(*gmn.position(event.station.observatory)))
+        directs.append(float(np.linalg.norm(places[-1] - ecef(*GRAVES))) / LIGHT_SPEED)
+        item['direct'] = round(directs[-1] * 1000, 3)
+        if s.signal is None:
+            found.append([])
+            continue
+        marks = signal_marks.find_marks(s.signal, s.start, s.timing.sample_rate or 96000.0, directs[-1], item['gps'])
+        found.append(marks.switches)
+        for name, times in (('lost', marks.lost), ('marks', marks.gps), ('pulses', marks.pulses)):
+            item[name] = [round(float(t) - zero, 4) for t in times]
+        name = _prefix(event, events) + WHOLE_NAME
+        files[name] = _whole_picture(s.signal)
+        item['picture'] = {'begin': round(s.start - zero, 4), 'end': round(s.start + len(s.signal) / RATE - zero, 4),
+                           'low': WHOLE_SHIFTS[0], 'high': WHOLE_SHIFTS[1], 'decibels': DECIBELS, 'file': name}
+    exact = [i for i, item in enumerate(result) if item['gps']]
+    settled = signal_marks.without_contradictions([(found[i], places[i]) for i in exact])
+    for i, switches in zip(exact, settled):
+        found[i] = switches
+    excess = {}
+    for i in exact:
+        for s in found[i]:
+            if s.trusted:
+                excess.setdefault(s.grid, []).append(s.delay - directs[i])
+    for i, (item, station) in enumerate(zip(result, stations)):
+        clock = (station.event.time_error or 0) if item['gps'] else 0
+        item['switches'] = [{
+            'grid': round(s.grid - zero, 3), 'delay': round(s.delay * 1000, 4), 'trusted': bool(s.trusted),
+            'error': round(float(np.sqrt(s.error ** 2 + clock ** 2 + signal_marks.TRAIL_ERROR ** 2)) * 1000, 4),
+        } for s in found[i]]
+        if found[i] and not item['gps']:
+            # Cesta je skoro stejna jako u ostatnich stanic, zbytek zpozdeni je chyba hodin
+            item['late'] = round(1000 * float(np.median([
+                s.delay - directs[i] - np.mean(excess.get(s.grid, signal_marks.USUAL_EXCESS)) for s in found[i]])), 1)
+    return {'version': MARKS_VERSION, 'inputs': inputs, 'period': signal_marks.PERIOD,
+            'first': round(float(np.ceil(zero / signal_marks.PERIOD)) * signal_marks.PERIOD - zero, 3),
+            'stations': result}, files
 
 
 def _events(multibolid):
@@ -437,32 +508,50 @@ def make(multibolid, force=False):
         return _make(multibolid, force) if acquired else None
 
 
-def _make(multibolid, force=False):
-    events, match = _events(multibolid), _match(multibolid)
-    timings = _timings(events)
-    target = os.path.join(REPORTS_DIR, directory(multibolid))
-    report = os.path.join(target, 'report.json')
+def _made(path, inputs):
+    """Obsah souboru vyrobeneho ze stejnych vstupu, nebo None."""
     try:
-        with open(report, encoding='utf-8') as f:
-            if not force and json.load(f)['inputs'] == _fingerprint(multibolid, events, timings, match):
-                os.utime(report)        # zkontrolovany, viz _waiting
-                return False
+        with open(path, encoding='utf-8') as f:
+            content = json.load(f)
+        return content if content['inputs'] == inputs else None
     except (OSError, ValueError, KeyError):
-        pass
-    content, files = build(multibolid, events, match, timings)
-    _make_directory(target)
-    for name, image in files.items():
-        _write(os.path.join(target, name), lambda path: image.save(path, 'WEBP', quality=70, method=4))
+        return None
+
+
+def _save(target, name, content, files, old):
+    """Zapise obrazky a po nich jejich json; old rika, ktere jine soubory uz k nemu nepatri."""
+    for file, image in files.items():
+        _write(os.path.join(target, file), lambda path: image.save(path, 'WEBP', quality=70, method=4))
     content['made_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
 
     def save(path):
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(content, f, ensure_ascii=False, separators=(',', ':'))
-    _write(report, save)        # posledni: bez nej web balicek neukaze
-    for name in os.listdir(target):     # po stanicich, ktere uz k nemu nepatri, a po preruseni
-        if name.endswith(('.webp', '.part')) and name not in files:
-            os.remove(os.path.join(target, name))
-    return True
+    _write(os.path.join(target, name), save)        # posledni: bez nej web obrazky neukaze
+    for file in os.listdir(target):     # po stanicich, ktere uz k nemu nepatri, a po preruseni
+        if file not in files and (file.endswith('.part') or file.endswith('.webp') and old(file)):
+            os.remove(os.path.join(target, file))
+
+
+def _make(multibolid, force=False):
+    events, match = _events(multibolid), _match(multibolid)
+    timings = _timings(events)
+    target = os.path.join(REPORTS_DIR, directory(multibolid))
+    inputs = _fingerprint(multibolid, events, timings, match)
+    marks_inputs = f'{MARKS_VERSION}-{inputs}'
+    content = None if force else _made(os.path.join(target, 'report.json'), inputs)
+    marks = content and _made(os.path.join(target, 'marks.json'), marks_inputs)
+    if not marks:
+        stations = load(events, match, timings)
+        if not content:
+            content, files = build(multibolid, events, match, timings, stations)
+            _make_directory(target)
+            _save(target, 'report.json', content, files, lambda file: not file.endswith(WHOLE_NAME))
+        zero = datetime.fromisoformat(content['zero']).timestamp()
+        _save(target, 'marks.json', *build_marks(stations, zero, marks_inputs), lambda file: file.endswith(WHOLE_NAME))
+    for name in ('report.json', 'marks.json'):      # zkontrolovane, viz _waiting; cas je i v adrese pro web
+        os.utime(os.path.join(target, name))
+    return not marks
 
 
 # --- co je potreba vyrobit -------------------------------------------------------------
@@ -483,11 +572,20 @@ def _packages():
     return found
 
 
+def _without_marks(name):
+    """Chybi v balicku marks.json, nebo je z doby pred poslednim report.json?"""
+    report, marks = (os.path.join(REPORTS_DIR, name, file) for file in ('report.json', 'marks.json'))
+    try:
+        return os.stat(marks).st_mtime_ns < os.stat(report).st_mtime_ns
+    except OSError:
+        return True
+
+
 def _remove(name):
     """Smaze jeden balicek; soubory, ktere nevyrobil make, necha byt."""
     path = os.path.join(REPORTS_DIR, name)
     for file in sorted(os.listdir(path)):
-        if file == 'report.json' or file.endswith(('.webp', '.part')):
+        if file in ('report.json', 'marks.json') or file.endswith(('.webp', '.part')):
             os.remove(os.path.join(path, file))
     try:
         os.rmdir(path)
@@ -524,7 +622,8 @@ def _waiting(packages, matches, state, now):
             if now - failed < TRY_AGAIN and failed > needed:
                 continue
         checked = packages.get(directory(m))
-        if checked is None or checked < needed or state['matches'].get(key) != matches.get(key):
+        if checked is None or checked < needed or state['matches'].get(key) != matches.get(key) or (
+                _without_marks(directory(m))):
             result.append(m.pk)
     return result
 
@@ -584,9 +683,10 @@ def make_recent(budget=1500, now=None, processes=1):
 def _make_recent(budget, now, processes):
     began = time.monotonic()
     row, _ = CachedStats.objects.get_or_create(key=STATE_KEY, defaults={'data': {}})
-    # Po zmene VERSION plati za zastarale vsechno, co vzniklo driv
-    new_version = row.data.get('version', VERSION) != VERSION
-    row.data = {'version': VERSION,
+    # Po zmene verze se zkontroluje vsechno, co vzniklo driv; vyrobi se jen to, co zastaralo
+    version = f'{VERSION}.{MARKS_VERSION}'
+    new_version = row.data.get('version', version) != version
+    row.data = {'version': version,
                 'since': now.isoformat() if new_version else row.data.get('since', '2000-01-01T00:00:00+00:00'),
                 'matches': row.data.get('matches', {}), 'failed': row.data.get('failed', {})}
     row.save()
