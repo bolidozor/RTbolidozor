@@ -1,4 +1,3 @@
-import json
 from datetime import datetime, timedelta, timezone
 
 from django.apps import AppConfig
@@ -100,17 +99,20 @@ class RtbolidozorBackendConfig(AppConfig):
 
             for func, minutes, timeout, delay in (('index_history', 30, 2300, 10), ('check_indexing', 30, 600, 2)):
                 path = f'rtbolidozor_backend.tasks.{func}'
+                # Zapis v Pythonu, ne JSON: django-q by true neprecetl a pouzil vychozich 500 s
+                options = repr({'q_options': {'timeout': timeout, 'ack_failure': True}})
                 if not Schedule.objects.filter(func=path).exists():
                     # Bez ack_failure by django-q chybu za hodinu opakoval navic k planu
                     Schedule.objects.create(
                         func=path,
-                        kwargs=json.dumps({'q_options': {'timeout': timeout, 'ack_failure': True}}),
+                        kwargs=options,
                         schedule_type=Schedule.MINUTES,
                         minutes=minutes,
                         next_run=now + timedelta(minutes=delay),
                         repeats=-1,
                     )
                     print(f"Scheduled: {func} (kazdych {minutes} minut)")
+                Schedule.objects.filter(func=path, kwargs__contains='true').update(kwargs=options)
 
         except Exception as e:
             print(f"Chyba pri registraci scheduled tasku: {e}")

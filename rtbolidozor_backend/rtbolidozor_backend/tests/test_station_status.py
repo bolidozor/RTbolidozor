@@ -246,3 +246,15 @@ class ScheduleTest(TestCase):
             f'rtbolidozor_backend.tasks.{name}' for name in
             ('calibrate_time', 'check_indexing', 'check_time_calibration', 'file_index', 'index_history', 'make_reports', 'match_gmn', 'run_meteor_clusterer',
              'updateStationStatus', 'weekly_reindex_and_backfill')))
+
+    def test_django_q_can_read_the_options_of_every_schedule(self):
+        from ast import literal_eval
+        from django.apps import apps
+        config = apps.get_app_config('rtbolidozor_backend')
+        config.ready()
+        Schedule.objects.filter(func__endswith='index_history').update(kwargs='{"q_options": {"timeout": 2300, "ack_failure": true}}')
+        config.ready()
+        for schedule in Schedule.objects.exclude(kwargs=None):
+            literal_eval(schedule.kwargs)
+        kwargs = literal_eval(Schedule.objects.get(func__endswith='index_history').kwargs)
+        self.assertEqual(kwargs['q_options'], {'timeout': 2300, 'ack_failure': True})
