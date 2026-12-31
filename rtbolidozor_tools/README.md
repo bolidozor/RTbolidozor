@@ -16,11 +16,27 @@ Následující tasky běží automaticky přes django-Q worker (`bolidozor-worke
 | `tasks.match_gmn` | každých 6 hodin | Párování nahrávek s drahami z Global Meteor Network (viz níže) |
 | `tasks.generate_statistics` | každou hodinu | Předgenerování statistik do cache |
 | `tasks.weekly_reindex_and_backfill` | týdně | Zařadí `jobs.index_days`: indexace a doplnění parametrů za posledních 30 dní, každý den jako vlastní úloha |
+| `tasks.index_history` | každých 30 min | Indexace starších dat, den po dni do minulosti (viz níže) |
+| `tasks.check_indexing` | každých 30 min | Kontrola, že se nové soubory dostávají do databáze (viz níže) |
 
 Každý task je chráněn Redis zámkem — pokud ještě běží předchozí instance, nová se přeskočí.
 
 Co právě běží a co čeká, ukazuje stránka [/portal/tasks/](https://rtbolidozor.astro.cz/portal/tasks/) (jen pro staff).
 Úlohy i přepočty delšího období jde odtud spustit s parametry a ukončit.
+
+### Starší data a kontrola indexace
+
+`tasks.index_history` jde od 31. května 2026 do minulosti až k nejstaršímu roku na úložišti. Den projde jen jednou:
+přidá soubory, které v databázi chybí, doplní délky z meta.csv a ověří, že jsou všechny čitelné soubory opravdu uložené.
+Teprve pak pokračuje dalším dnem. Když se den nepovede, zkusí ho znovu při dalším spuštění a po třetím neúspěchu se
+zastaví. Čeká také, když kontrola zjistí, že vázne indexace nových souborů. Časy ani multibolidy starších dnů nepočítá.
+Indexují se jen stanice, které jsou v databázi.
+
+`tasks.check_indexing` porovná soubory z posledních 5 hodin s databází. Když některý leží na úložišti déle než hodinu
+a v databázi není, nebo indexace hodinu neproběhla, skončí chybou. Stanice, která nic neposílá, chyba není, jen se tak označí.
+
+Obojí ukazuje stránka [/portal/tasks/](https://rtbolidozor.astro.cz/portal/tasks/) v části Indexing. Odtud jde starší data
+pozastavit („Pause the older data“) i znovu spustit („Index older data“). Stav je v `CachedStats` pod klíči `index_history` a `index_check`.
 
 ### Stavy stanic
 

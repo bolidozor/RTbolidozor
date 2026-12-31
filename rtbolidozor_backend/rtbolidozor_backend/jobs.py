@@ -143,6 +143,11 @@ class ReportsForm(NoParameters):
                                    help_text='Each needs about 1 GB of memory.')
 
 
+class ResumeForm(NoParameters):
+    def parameters(self, username):
+        return {'resume': True}
+
+
 class Job(NamedTuple):
     func: str
     title: str
@@ -169,6 +174,10 @@ JOBS = {job.func: job for job in (
     Job('calibrate_days', 'Recompute times and multibolids', 'Calibrates each day from scratch and groups its events again.',
         3550, DaysForm),
     Job('regroup_days', 'Regroup multibolids', 'Groups events of each day again, with the times they have.', 1800, DaysForm),
+    Job('index_history', 'Index older data', 'Goes on into the past from the last finished day, every half an hour on its own. '
+        'Starting it here also continues after a pause or a failure.', 2300, ResumeForm),
+    Job('pause_history', 'Pause the older data', 'Stops after the current day, until somebody starts it again.', 60),
+    Job('check_indexing', 'Check the indexing', 'Compares new files on the storage with the database.', 600),
     Job('fill_in_days', 'Fill in missing durations', 'Duration, frequency and magnitude from the meta.csv files.', 1800,
         DaysForm),
     Job('match_days', 'Match older nights with GMN', 'Each night from noon UTC, in a task of its own.', 3500, DaysForm),

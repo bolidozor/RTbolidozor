@@ -1,5 +1,24 @@
 {% if not state %}<p class="warning">The worker does not report what it is doing. Running tasks and processes are not known, and nothing can be stopped.</p>{% endif %}
 
+<h2>Indexing</h2>
+{% if not index_check %}<p class="empty">New files have not been checked yet.</p>
+{% else %}{% if index_check.problem %}<p class="warning"><strong class="bad">New files do not get into the database.</strong> {{ index_check.problem }} (since <span class="time">{{ index_check.since|date:"Y-m-d H:i" }}</span> UTC)</p>
+{% elif index_check.old %}<p class="warning">The last check was at <span class="time">{{ index_check.at|date:"Y-m-d H:i" }}</span> UTC, so the current state is not known.</p>
+{% else %}<p>New files get into the database. Checked at <span class="time">{{ index_check.at|date:"H:i" }}</span> UTC.</p>{% endif %}
+<div class="wide"><table>
+<thead><tr><th>Station</th><th>Newest file (UTC)</th><th></th><th class="number">Files not indexed</th></tr></thead>
+<tbody>{% for station in index_check.stations %}<tr><td>{{ station.station }}</td><td class="time">{{ station.newest|date:"Y-m-d H:i" }}</td>
+<td>{% if station.silent %}sends nothing{% endif %}</td><td class="number">{{ station.waiting }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<h3>Older data</h3>
+{% if history.finished %}<p>Done, back to {{ history.oldest }}. {{ history.added }} files added.</p>
+{% else %}{% if history.paused %}<p class="warning"><strong class="bad">Older data are not being indexed:</strong> {{ history.paused }}. Start “Index older data” to go on.</p>{% endif %}
+{% if history.failure %}<p class="warning">{{ history.failure.day }}: {{ history.failure.error }} (attempt {{ history.tries }})</p>{% endif %}
+<p>Next day {{ history.next }}{% if history.oldest %}, going back to {{ history.oldest }}{% endif %}. {{ history.added }} files added.
+{% if history.end %}{{ history.left }} days left, at this speed until {{ history.end|date:"Y-m-d H:i" }} UTC.{% endif %}</p>{% endif %}
+{% if history.months %}<div class="wide"><table>
+<thead><tr><th>Month</th><th class="number">Days</th><th class="number">Files</th><th class="number">Added</th><th class="number">Unreadable</th></tr></thead>
+<tbody>{% for month, row in history.months %}<tr><td>{{ month }}</td><td class="number">{{ row.days }}</td><td class="number">{{ row.files }}</td><td class="number">{{ row.added }}</td><td class="number">{{ row.unreadable }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+
 <h2>Running</h2>
 {% if running %}<div class="wide"><table>
 <thead><tr><th></th><th>Task</th><th>Parameters</th><th>Started by</th><th class="number">Running for</th><th class="number">Processes</th><th class="number">Cores</th><th class="number">Memory</th></tr></thead>

@@ -17,6 +17,7 @@ import pandas as pd
 
 import redis as redis_lib
 from django.db.models import Prefetch, Q
+from . import index_history as history
 from . import gmn, head_counts, multibolids, reports
 from .annual_profile import annual_profile
 from .notifications import check_alerts
@@ -336,6 +337,37 @@ def make_reports(budget=None, processes=None):
         if done.returncode:
             raise RuntimeError(f'make_reports: {done.stdout[-2000:]}')
         return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def index_history(budget=None, resume=False):
+    """Kazdou pulhodinu: indexace starsich dnu, den po dni do minulosti, ve vlastnim procesu s nizkou prioritou."""
+    if resume:
+        history.set_paused(None)
+    with task_lock('index_history', timeout=2400) as acquired:
+        if not acquired:
+            return "skipped: already running"
+        manage = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'manage.py')
+        done = subprocess.run([sys.executable, manage, 'index_history', *([f'--budget={budget}'] if budget else [])],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=2200)
+        print(done.stdout, flush=True)
+        if done.returncode:
+            raise RuntimeError(f'index_history: {done.stdout[-2000:]}')
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def pause_history():
+    """Zastavi indexaci starsich dnu po rozdelanem dni, dokud ji nekdo znovu nespusti."""
+    history.set_paused('paused by hand')
+    return 'paused'
+
+
+def check_indexing():
+    """Kazdou pulhodinu: dostavaji se nove soubory do databaze? Kdyz ne, skonci chybou, aby byla videt."""
+    result = history.check()
+    if result['problem']:
+        raise RuntimeError(result['problem'])
+    silent = [pk for pk, station in result['stations'].items() if station['silent']]
+    return {'indexed': sum(s['due'] for s in result['stations'].values()), 'silent': silent}
 
 
 def remake_report(multibolid):

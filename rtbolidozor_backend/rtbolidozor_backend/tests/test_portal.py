@@ -18,7 +18,7 @@ from django_q.models import OrmQ, Task
 from django_q.tasks import async_task
 
 from rtbolidozor_backend import jobs, task_logs, tasks, worker_agent, worker_state
-from rtbolidozor_backend.models import BolidozorUser, Event, MultiStationEvent, Observatory, Station
+from rtbolidozor_backend.models import BolidozorUser, CachedStats, Event, MultiStationEvent, Observatory, Station
 from rtbolidozor_backend.portal_tables import TABLES
 
 NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
@@ -107,6 +107,28 @@ class AccessTest(Pages):
     def test_actions_need_post(self):
         for page in ('start/file_index', 'stop', 'retry'):
             self.assertEqual(self.client.get(f'/portal/tasks/{page}/').status_code, 405)
+
+
+class IndexingStateTest(Pages):
+    def test_state_of_indexing_is_on_the_page(self):
+        page = '/portal/tasks/live/'
+        self.assertContains(self.client.get(page), 'have not been checked yet')
+        now = datetime.now(timezone.utc).isoformat()
+        CachedStats.objects.create(key='index_check', data={'problem': None, 'since': now, 'at': now, 'stations': {
+            'AAA-R1': {'newest': now, 'silent': True, 'due': 0, 'waiting': 0}}})
+        CachedStats.objects.create(key='index_history', data={'next': '2026-04-30', 'oldest': '2014-01-01', 'paused': 'paused by hand', 'months': {
+            '2026-05': {'days': 31, 'files': 9, 'added': 7, 'unreadable': 2, 'seconds': 5}}, 'days': {
+            f'2026-05-{d:02}': {'at': f'2026-12-31T0{9 - d}:00:00+00:00'} for d in range(1, 8)}})
+        for text in ('New files get into the database', 'AAA-R1', 'sends nothing', 'paused by hand', 'Next day 2026-04-30', '2026-05'):
+            self.assertContains(self.client.get(page), text)
+        CachedStats.objects.filter(key='index_check').update(data={'problem': 'OBS-R1 3', 'since': now, 'at': now, 'stations': {}})
+        self.assertContains(self.client.get(page), 'New files do not get into the database')
+
+    def test_resume_and_pause(self):
+        self.client.post('/portal/tasks/start/index_history/')
+        self.assertEqual(OrmQ.objects.get().task['kwargs'], {'resume': True})
+        tasks.pause_history()
+        self.assertEqual(CachedStats.objects.get(key='index_history').data['paused'], 'paused by hand')
 
 
 class JobsPageTest(Pages):

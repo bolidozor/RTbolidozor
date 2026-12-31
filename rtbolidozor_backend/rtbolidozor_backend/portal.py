@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from django_q.conf import Conf
 from django_q.models import OrmQ, Schedule, Task
 
-from . import jobs, rating, reports, task_logs, worker_state
+from . import index_history, jobs, rating, reports, task_logs, worker_state
 from .models import Event, MultibolidVote, MultiStationEvent
 from .portal_tables import TABLES
 
@@ -81,7 +81,8 @@ def _live_context():
                'result': _short(task.result), 'stopped_by_hand': str(task.result).startswith('Stopped ')} for task in Task.objects.order_by('-stopped')[:15]]
     return {'now': now, 'state': state, 'workers': Conf.WORKERS, 'waiting': _queue(state, now), 'schedules': schedules,
             'running': sorted(running, key=lambda task: task['started']), 'manual': manual, 'recent': recent,
-            'locks': (state or {}).get('locks', [])}
+            'locks': (state or {}).get('locks', []),
+            'index_check': index_history.check_summary(), 'history': index_history.history_summary()}
 
 
 def _duration(since, now):
