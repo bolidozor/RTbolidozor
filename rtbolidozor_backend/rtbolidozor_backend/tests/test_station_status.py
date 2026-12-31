@@ -243,9 +243,10 @@ class ScheduleTest(TestCase):
         config.ready()
         config.ready()
         self.assertEqual(sorted(Schedule.objects.values_list('func', flat=True)), sorted(
-            f'rtbolidozor_backend.tasks.{name}' for name in
-            ('calibrate_time', 'check_indexing', 'check_time_calibration', 'file_index', 'index_history', 'make_reports', 'match_gmn', 'match_history', 'run_meteor_clusterer',
-             'updateStationStatus', 'weekly_reindex_and_backfill')))
+            f'rtbolidozor_backend.{name}' for name in
+            ('daily_counts.count_days', 'tasks.calibrate_time', 'tasks.check_indexing', 'tasks.check_time_calibration', 'tasks.file_index', 'tasks.index_history',
+             'tasks.make_reports', 'tasks.match_gmn', 'tasks.match_history', 'tasks.run_meteor_clusterer',
+             'tasks.updateStationStatus', 'tasks.weekly_reindex_and_backfill')))
 
     def test_django_q_can_read_the_options_of_every_schedule(self):
         from ast import literal_eval
