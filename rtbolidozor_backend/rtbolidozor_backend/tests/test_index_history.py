@@ -186,6 +186,15 @@ class MatchTest(Storage):
         self.check_time_calibration.assert_called_once_with(self.at(DAY, 0), lock='calibrate_2026-05')
         self.match_gmn_night.assert_called_once_with(DAY)       # one station is not enough for the other night
 
+    def test_api_says_from_when_recordings_are_matched(self):
+        since = lambda: self.client.get('/api/v1/gmnMatch/').json()['matched_since']
+        self.assertEqual(since(), '2026-06-01')
+        self.assertFalse(CachedStats.objects.filter(key='match_history').exists())
+        self.indexed_to(DAY - timedelta(days=4))
+        index_history.run_match()
+        self.assertEqual(since(), f"{date.fromisoformat(index_history.MATCH.row().data['next']) + timedelta(days=1)}")
+        self.assertLess(since(), '2026-06-01')
+
     def test_morning_belongs_to_the_night_before(self):
         self.heard(self.at(DAY, 2), 'OBS-R1', 'OBS-R2')
         self.indexed_to(DAY - timedelta(days=3))

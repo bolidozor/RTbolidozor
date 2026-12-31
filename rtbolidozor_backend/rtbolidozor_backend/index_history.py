@@ -215,6 +215,11 @@ class Backwards:
         return {'days': len(done), **{name: sum(r.get(name, 0) for r in done) for name in self.counts},
                 'next': state['next'], 'oldest': state['oldest'], **({'waiting': waiting} if waiting else {})}
 
+    def done_since(self):
+        """The first day from which everything is done. Only reads, so that a page can ask."""
+        row = CachedStats.objects.filter(key=self.key).first()
+        return date.fromisoformat(self._with_defaults(row.data if row else {})['next']) + timedelta(days=1)
+
     def summary(self):
         """For the Tasks page: where it is, and when it could end at the speed of the last days."""
         row = CachedStats.objects.filter(key=self.key).first()

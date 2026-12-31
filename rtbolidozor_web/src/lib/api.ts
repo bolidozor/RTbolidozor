@@ -210,15 +210,20 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
   return response.json() as Promise<T>
 }
 
-/** All pages of a paged list. */
-export async function getAllPages<T>(url: string, signal?: AbortSignal): Promise<T[]> {
-  const first = await getJson<Page<T>>(url, signal)
-  if (!first.next) return first.results
+export interface MatchPage extends Page<GmnMatch> {
+  /** The first day from which recordings have been matched, "2026-06-01". */
+  matched_since?: string
+}
+
+/** The first page of a paged list with the results of all pages. */
+export async function getAllPages<T, P extends Page<T>>(url: string, signal?: AbortSignal): Promise<P> {
+  const first = await getJson<P>(url, signal)
+  if (!first.next) return first
   const pages = Math.ceil(first.count / first.results.length)
   const others = await Promise.all(
-    Array.from({ length: pages - 1 }, (_, i) => getJson<Page<T>>(`${url}&page=${i + 2}`, signal)),
+    Array.from({ length: pages - 1 }, (_, i) => getJson<P>(`${url}&page=${i + 2}`, signal)),
   )
-  return [first, ...others].flatMap((page) => page.results)
+  return { ...first, next: null, results: [first, ...others].flatMap((page) => page.results) }
 }
 
 export const observatoriesUrl = '/api/v1/observatories/'

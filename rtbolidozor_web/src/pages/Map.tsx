@@ -3,7 +3,7 @@ import 'leaflet/dist/leaflet.css'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet'
 import { Link, useSearchParams } from 'react-router'
-import { getAllPages, gmnMatchesUrl, observatoriesUrl, type GmnMatch, type Observatory } from '../lib/api'
+import { getAllPages, gmnMatchesUrl, observatoriesUrl, type MatchPage, type Observatory } from '../lib/api'
 import { readPeriod, type Period } from '../lib/period'
 import { playDetectionSound, subscribeToDetections } from '../lib/realtime'
 import { statusClass } from '../lib/stations'
@@ -22,9 +22,6 @@ const VIEW: [[number, number], [number, number]] = [
   [46.9, 5],
   [51, 18.6],
 ]
-
-// Older recordings have not been matched with cameras
-const MATCHED_SINCE = '2026-06-01'
 
 type Activity = 'inactive' | 'active' | 'event'
 
@@ -84,8 +81,9 @@ export default function MapPage() {
   const { activity, heard, connected } = useDetections(sound)
   const [params, setParams] = useSearchParams()
   const period = readPeriod(params.get('from'), params.get('to'))
-  const seen = useJson<GmnMatch[]>(gmnMatchesUrl(period.from, period.to), 0, getAllPages)
-  const matches = seen.loading ? null : seen.data
+  const seen = useJson<MatchPage>(gmnMatchesUrl(period.from, period.to), 0, getAllPages)
+  const matches = seen.loading ? null : seen.data?.results
+  const since = seen.loading ? undefined : seen.data?.matched_since
   // In the address, so that the meteor is still selected after coming back from its page
   const selected = params.get('meteor')
   const select = useCallback(
@@ -146,10 +144,7 @@ export default function MapPage() {
             {!matches ? (
               'Loading…'
             ) : matches.length === 0 ? (
-              <>
-                No meteors matched with cameras in these days.
-                {period.to < MATCHED_SINCE && ' Recordings from before June 2026 have not been matched yet.'}
-              </>
+              'No meteors matched with cameras in these days.'
             ) : (
               <>
                 <Link to="/multibolid?gmn=1">
@@ -158,6 +153,7 @@ export default function MapPage() {
                 seen by cameras and heard by us: <i /> sure or probable, <i className="uncertain" /> uncertain
               </>
             )}
+            {since && period.from < since && ` Recordings from before ${since} have not been matched yet.`}
           </p>
         )}
         <p className="muted">

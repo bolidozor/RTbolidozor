@@ -688,7 +688,7 @@ describe('map', () => {
     second.trajectory.identifier = 'second'
     const requests = mockApi({
       '/api/v1/observatories/': [observatory('AAA', [station('AAA-R1')])],
-      '/api/v1/gmnMatch/': page([]),
+      '/api/v1/gmnMatch/': { ...page([]), matched_since: '2026-05-20' },
       [path]: page([gmnMatch(heard)], { count: 2, next: 'more' }),
       [`${path}&page=2`]: page([second], { count: 2 }),
     })
@@ -702,7 +702,7 @@ describe('map', () => {
     expect(address()).toBe('/map?from=2026-08-01&to=2026-12-01')
     fireEvent.change(panel.getByLabelText('To'), { target: { value: '2026-01-31' } })
     expect(address()).toBe('/map?from=2026-01-31&to=2026-01-31')
-    expect(await panel.findByText(/before June 2026 have not been matched/)).toBeInTheDocument()
+    expect(await panel.findByText(/before 2026-05-20 have not been matched yet/)).toBeInTheDocument()
     expect(requests.at(-1)).toContain('from=2026-01-31')
   })
 

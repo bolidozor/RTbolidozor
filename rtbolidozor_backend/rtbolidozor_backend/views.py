@@ -11,7 +11,7 @@ from rest_framework.pagination import PageNumberPagination
 
 from .gmn import best_first
 from .metadata import patch, validate_metadata
-from . import rating
+from . import index_history, rating
 from .models import GmnMatch, GmnRecording, Observatory, Station, Snapshot, MultiStationEvent, Event, TimeStatistics
 from .serializers import GmnMatchSerializer, ObservatorySerializer, StationSerializer, StationWithMetadataSerializer, SnapshotSerializer, MultiStationEventSerializer, MultiStationEventWithDopplerSerializer, MultiStationEventDetailSerializer, EventSerializer, TimeStatisticsSerializer
 from .snapshot_times import snapshots_between
@@ -327,6 +327,7 @@ class GmnMatchList(APIView):
     Meteors heard by our stations and seen by the Global Meteor Network, newest first.
 
     Filters: `from`, `to`, `shower`, `grade`. `curves=0` leaves out the expected Doppler shifts. Trajectories: Global Meteor Network, CC BY 4.0.
+    `matched_since` is the first day from which recordings have been matched; the work goes into the past.
     """
     def get(self, request):
         try:
@@ -336,7 +337,9 @@ class GmnMatchList(APIView):
         paginator = CustomPagination()
         page = paginator.paginate_queryset(matches, request)
         context = {'curves': request.query_params.get('curves') != '0'}
-        return paginator.get_paginated_response(GmnMatchSerializer(page, many=True, context=context).data)
+        response = paginator.get_paginated_response(GmnMatchSerializer(page, many=True, context=context).data)
+        response.data['matched_since'] = index_history.MATCH.done_since()
+        return response
 
     @staticmethod
     def matches(params):
