@@ -4,7 +4,8 @@ from datetime import date, datetime, timedelta, timezone
 from django.test import SimpleTestCase, TestCase
 
 from rtbolidozor_backend.annual_profile import annual_profile, week, working_days
-from rtbolidozor_backend.models import CachedStats, Event, Observatory, Station
+from rtbolidozor_backend import daily_counts
+from rtbolidozor_backend.models import CachedStats, Event, MultiStationEvent, Observatory, Snapshot, Station
 from rtbolidozor_backend.tasks import _generate_statistics
 
 SEASON = [1, 1, 1, 1, 1, 1, 2, 3, 2, 1, 1, 2]
@@ -58,3 +59,54 @@ class GenerateStatisticsTest(TestCase):
         profile = CachedStats.objects.get(key='main').data['annual_profile']
         self.assertEqual(profile['station_days'], 2)  # today is not over yet
         self.assertEqual((profile['monthly_index'][4], profile['monthly_index'][7]), (.5, 1.5))
+
+
+class DailyCountsTest(TestCase):
+    NOW = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)      # Wednesday
+
+    def setUp(self):
+        observatory = Observatory.objects.create(identifier='TEST', name='Test', location='', latitude=50, longitude=15)
+        self.stations = [Station.objects.create(identifier=f'TEST-R{i}', name='Test', location='', observatory=observatory)
+                         for i in (1, 2, 3)]
+
+    def event(self, station, when):
+        return Event.objects.create(station=self.stations[station], obs_start_time=when)
+
+    def multibolid(self, when, stations, status='precise'):
+        group = MultiStationEvent.objects.create(timestamp=when, status=status)
+        group.events.set([self.event(station, when) for station in stations])
+
+    def test_multibolids(self):
+        yesterday = self.NOW - timedelta(days=1)
+        self.multibolid(yesterday, [0, 1, 1])
+        self.multibolid(yesterday, [0, 2])
+        self.multibolid(yesterday, [0, 1], status='cancelled')
+        self.multibolid(self.NOW, [0, 1])
+        self.multibolid(self.NOW - timedelta(days=800), [0, 1])
+
+        data = daily_counts.counts(self.NOW)
+        self.assertEqual((data['daily']['dates'][0], data['daily']['dates'][-1]), ('2025-12-30', '2026-12-30'))
+        self.assertEqual(data['daily']['multibolids']['total'][-3:], [0, 2, 1])
+        self.assertEqual(data['daily']['multibolids']['by_station']['TEST-R2'][-3:], [0, 1, 1])
+        self.assertEqual(data['weekly']['dates'][-1], '2026-12-28')
+        self.assertEqual(data['weekly']['multibolids']['total'][-1], 3)
+        self.assertEqual(sum(data['weekly']['multibolids']['total']), 4)
+
+    def test_working_stations(self):
+        monday = datetime(2026, 12, 28, tzinfo=timezone.utc)
+        self.event(0, monday)
+        self.event(0, monday + timedelta(hours=1))
+        Snapshot.objects.create(station=self.stations[0], timestamp=monday)
+        Snapshot.objects.create(station=self.stations[1], timestamp=monday + timedelta(hours=23, minutes=59))
+        self.event(2, self.NOW)
+        self.event(1, self.NOW + timedelta(days=900))     # wrong clock
+
+        data = daily_counts.counts(self.NOW)
+        self.assertEqual(data['daily']['stations'][-4:], [0, 2, 0, 1])
+        self.assertEqual(data['weekly']['stations'][-2:], [0, 1])     # three days of this week so far
+
+    def test_api(self):
+        _generate_statistics()
+        self.assertNotIn('day_counts', self.client.get('/api/v1/stats/').json())
+        daily_counts.count_days()
+        self.assertEqual(len(self.client.get('/api/v1/stats/').json()['day_counts']['daily']['stations']), 366)

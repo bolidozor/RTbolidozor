@@ -620,6 +620,22 @@ describe('statistics', () => {
     await userEvent.selectOptions(screen.getByLabelText('Station'), 'AAA-R1')
     expect(screen.getAllByTestId('chart')[0]).toHaveTextContent('AAA-R1')
   })
+
+  it('switches the first chart to multi-station events', async () => {
+    mockApi({ '/api/v1/stats/': stats })
+    renderApp('/stats')
+    await userEvent.click(await screen.findByRole('button', { name: 'Multi-station' }))
+    expect(screen.getByText('Multi-station events per day, last 365 days')).toBeInTheDocument()
+    expect(screen.getAllByTestId('chart')[0]).toHaveTextContent('Multi-station events')
+    expect(screen.getByText('Working stations per day, last 365 days')).toBeInTheDocument()
+  })
+
+  it('works without the counts of days', async () => {
+    mockApi({ '/api/v1/stats/': { ...stats, day_counts: undefined } })
+    renderApp('/stats')
+    expect(await screen.findByText('Detections per day, last 365 days')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Multi-station' })).not.toBeInTheDocument()
+  })
 })
 
 describe('station clocks', () => {

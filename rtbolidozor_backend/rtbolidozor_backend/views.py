@@ -386,15 +386,14 @@ def gmn_matches_csv(request):
 
 class StatsView(APIView):
     def get(self, request):
+        from . import daily_counts
         from .models import CachedStats
         from .tasks import generate_statistics
-        try:
-            obj = CachedStats.objects.get(key='main')
-            return Response(obj.data)
-        except CachedStats.DoesNotExist:
+        if not CachedStats.objects.filter(key='main').exists():
             generate_statistics()
-            obj = CachedStats.objects.get(key='main')
-            return Response(obj.data)
+        data = CachedStats.objects.get(key='main').data
+        counts = CachedStats.objects.filter(key=daily_counts.KEY).first()
+        return Response({**data, 'day_counts': counts.data} if counts else data)
 
 
 def fits_proxy(request):

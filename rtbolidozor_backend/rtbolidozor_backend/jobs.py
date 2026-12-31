@@ -170,6 +170,7 @@ JOBS = {job.func: job for job in (
     Job('make_reports', 'Make reports', 'Missing and changed reports of multibolids, newest first.', 2300, ReportsForm),
     Job('remake_report', 'Make one report', '', 900, startable=False),
     Job('generate_statistics', 'Update statistics', 'Numbers for the Statistics page.', 1900),
+    Job('count_days', 'Count multibolids and stations', '', 0, startable=False),
     Job('index_days', 'Index older days', 'Goes through the storage day by day, and fills in missing durations.', 3500, DaysForm),
     Job('calibrate_days', 'Recompute times and multibolids', 'Calibrates each day from scratch and groups its events again.',
         3550, DaysForm),

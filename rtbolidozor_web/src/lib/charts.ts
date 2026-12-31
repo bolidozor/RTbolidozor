@@ -1,5 +1,5 @@
 import type { ApexOptions } from 'apexcharts'
-import type { GmnMatch, Stats, TimeStatistics } from './api'
+import type { CountsByStation, GmnMatch, Stats, TimeStatistics } from './api'
 import { formatOffset, offsetSeries } from './clocks'
 import { extent, heightAt, OTHER_COLOR, stationColors } from './meteor'
 
@@ -21,6 +21,7 @@ export interface Chart {
 // color blindness checks on the background of the cards.
 const SERIES = '#f0624f'
 const SECOND_SERIES = '#9a6cf0'
+const STATIONS = '#fddc9a'
 
 const LABELS = { colors: '#a99fb8', fontSize: '12px' }
 const X_AXIS = {
@@ -58,21 +59,48 @@ function barChart(
   }
 }
 
+/** Bars for the days of the period, or for its weeks when it is five years long. */
+function periodChart(id: string, name: string, period: Period, dates: string[], counts: number[], color: string): Chart {
+  const last = period === 'month' ? -30 : 0
+  const chart = barChart(id, name, dates.slice(last), counts.slice(last), color, '80%')
+  chart.options.xaxis!.tickAmount = period === 'month' ? 6 : 12
+  return chart
+}
+
+const ofStation = (counts: CountsByStation, station: string) =>
+  station === 'all' ? counts.total : (counts.by_station[station] ?? counts.total.map(() => 0))
+
 export function dailyChart(stats: Stats, { period, station }: Selection): Chart {
   const weekly = period === '5year'
   const source = weekly ? stats.weekly_5y : stats.daily
-  const last = period === 'month' ? -30 : 0
-  const counts = station === 'all' ? source.total : (source.by_station[station] ?? source.total.map(() => 0))
   const dates = weekly ? stats.weekly_5y.weeks : stats.daily.dates
-  const chart = barChart(
-    'daily',
-    station === 'all' ? 'Events' : station,
-    dates.slice(last),
-    counts.slice(last),
-    SERIES,
-    '80%',
-  )
-  chart.options.xaxis!.tickAmount = period === 'month' ? 6 : 12
+  return periodChart('daily', station === 'all' ? 'Events' : station, period, dates, ofStation(source, station), SERIES)
+}
+
+const dayCounts = (stats: Stats, period: Period) => stats.day_counts?.[period === '5year' ? 'weekly' : 'daily']
+
+// The counts are small, so without this the axis would repeat rounded numbers.
+const SMALL_COUNTS: ApexOptions['yaxis'] = {
+  min: 0,
+  forceNiceScale: true,
+  labels: { style: LABELS, formatter: (value) => String(Number(value.toFixed(1))) },
+}
+
+/** Multi-station events, or those that the chosen station recorded. */
+export function multiStationChart(stats: Stats, { period, station }: Selection): Chart | undefined {
+  const source = dayCounts(stats, period)
+  if (!source) return undefined
+  const name = station === 'all' ? 'Multi-station events' : station
+  const chart = periodChart('multi', name, period, source.dates, ofStation(source.multibolids, station), SECOND_SERIES)
+  chart.options.yaxis = SMALL_COUNTS
+  return chart
+}
+
+export function workingStationsChart(stats: Stats, { period }: Selection): Chart | undefined {
+  const source = dayCounts(stats, period)
+  if (!source) return undefined
+  const chart = periodChart('working', 'Stations', period, source.dates, source.stations, STATIONS)
+  chart.options.yaxis = SMALL_COUNTS
   return chart
 }
 

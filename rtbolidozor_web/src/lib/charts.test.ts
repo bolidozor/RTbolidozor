@@ -7,7 +7,9 @@ import {
   durationChart,
   hourlyChart,
   monthAt,
+  multiStationChart,
   stationsChart,
+  workingStationsChart,
   type Chart,
   type Selection,
 } from './charts'
@@ -36,6 +38,29 @@ describe('daily chart', () => {
     const chart = dailyChart(stats, { ...selection, period: '5year', station: 'BBB-R1' })
     expect(categories(chart)).toEqual(stats.weekly_5y.weeks)
     expect(first(chart).data).toEqual(stats.weekly_5y.total.map(() => 0))
+  })
+})
+
+describe('multi-station events and working stations', () => {
+  const { daily, weekly } = stats.day_counts!
+
+  it('shows days, or weeks for five years', () => {
+    expect(first(multiStationChart(stats, selection)!).data).toEqual(daily.multibolids.total)
+    expect(first(workingStationsChart(stats, { ...selection, period: 'month' })!).data).toEqual(daily.stations.slice(-30))
+    const chart = workingStationsChart(stats, { ...selection, period: '5year' })!
+    expect(first(chart).data).toEqual(weekly.stations)
+    expect(categories(chart)).toEqual(weekly.dates)
+  })
+
+  it('counts the events of one station', () => {
+    const chart = multiStationChart(stats, { ...selection, station: 'AAA-R1' })!
+    expect(first(chart)).toMatchObject({ name: 'AAA-R1', data: daily.multibolids.by_station['AAA-R1'] })
+  })
+
+  it('is missing until the backend counts them', () => {
+    const older = { ...stats, day_counts: undefined }
+    expect(multiStationChart(older, selection)).toBeUndefined()
+    expect(workingStationsChart(older, selection)).toBeUndefined()
   })
 })
 

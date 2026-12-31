@@ -191,4 +191,16 @@ export const stats: Stats = {
     { station: 'AAA-R1', name: 'Station AAA-R1', count: 5 },
     { station: 'BBB-R1', name: 'Station BBB-R1', count: 9 },
   ],
+  day_counts: {
+    daily: {
+      dates: range(366).map((i) => new Date(Date.UTC(2025, 11, 27 + i)).toISOString().slice(0, 10)),
+      multibolids: { total: range(366, (i) => i % 40), by_station: { 'AAA-R1': range(366, (i) => i % 7) } },
+      stations: range(366, (i) => 3 + (i % 5)),
+    },
+    weekly: {
+      dates: range(261).map((i) => new Date(Date.UTC(2021, 11, 27 + 7 * i)).toISOString().slice(0, 10)),
+      multibolids: { total: range(261, (i) => i % 90), by_station: {} },
+      stations: range(261, (i) => 2.5 + (i % 6)),
+    },
+  },
 }

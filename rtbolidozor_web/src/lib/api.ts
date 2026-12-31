@@ -169,7 +169,7 @@ export interface Page<T> {
   results: T[]
 }
 
-interface CountsByStation {
+export interface CountsByStation {
   total: number[]
   by_station: Record<string, number[]>
 }
@@ -177,6 +177,12 @@ interface CountsByStation {
 interface Histogram {
   labels: string[]
   counts: number[]
+}
+
+interface DayCounts {
+  dates: string[]
+  multibolids: CountsByStation
+  stations: number[]
 }
 
 export interface Stats {
@@ -202,6 +208,8 @@ export interface Stats {
   duration_hist: Histogram
   frequency_hist: Histogram
   station_totals: { station: string; name: string; count: number }[]
+  /** Missing until the backend counts them for the first time. Weeks have the average number of stations per day. */
+  day_counts?: { daily: DayCounts; weekly: DayCounts }
 }
 
 export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
