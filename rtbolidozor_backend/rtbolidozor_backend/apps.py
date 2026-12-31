@@ -97,7 +97,7 @@ class RtbolidozorBackendConfig(AppConfig):
                 )
                 print("Scheduled: make_reports (kazdych 30 minut)")
 
-            for func, minutes, timeout, delay in (('index_history', 30, 2300, 10), ('check_indexing', 30, 600, 2)):
+            for func, minutes, timeout, delay in (('index_history', 30, 3500, 10), ('match_history', 30, 3500, 15), ('check_indexing', 30, 600, 2)):
                 path = f'rtbolidozor_backend.tasks.{func}'
                 # Zapis v Pythonu, ne JSON: django-q by true neprecetl a pouzil vychozich 500 s
                 options = repr({'q_options': {'timeout': timeout, 'ack_failure': True}})
@@ -112,7 +112,7 @@ class RtbolidozorBackendConfig(AppConfig):
                         repeats=-1,
                     )
                     print(f"Scheduled: {func} (kazdych {minutes} minut)")
-                Schedule.objects.filter(func=path, kwargs__contains='true').update(kwargs=options)
+                Schedule.objects.filter(func=path).exclude(kwargs=options).update(kwargs=options)
 
         except Exception as e:
             print(f"Chyba pri registraci scheduled tasku: {e}")

@@ -82,7 +82,9 @@ def _live_context():
     return {'now': now, 'state': state, 'workers': Conf.WORKERS, 'waiting': _queue(state, now), 'schedules': schedules,
             'running': sorted(running, key=lambda task: task['started']), 'manual': manual, 'recent': recent,
             'locks': (state or {}).get('locks', []),
-            'index_check': index_history.check_summary(), 'history': index_history.history_summary()}
+            'index_check': index_history.check_summary(), 'histories': [
+                ('Indexing of older data', 'Index older data', index_history.INDEX.summary()),
+                ('Matching of older data with GMN', 'Match older data', index_history.MATCH.summary())]}
 
 
 def _duration(since, now):

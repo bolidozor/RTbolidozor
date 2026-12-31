@@ -339,25 +339,42 @@ def make_reports(budget=None, processes=None):
         return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def index_history(budget=None, resume=False):
-    """Kazdou pulhodinu: indexace starsich dnu, den po dni do minulosti, ve vlastnim procesu s nizkou prioritou."""
+def _into_the_past(work, budget, resume, *options):
+    """Starsi dny, od nejnovejsiho do minulosti, ve vlastnim procesu s nizkou prioritou."""
     if resume:
-        history.set_paused(None)
-    with task_lock('index_history', timeout=2400) as acquired:
+        work.set_paused(None)
+    with task_lock(work.key, timeout=5400) as acquired:
         if not acquired:
             return "skipped: already running"
         manage = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'manage.py')
-        done = subprocess.run([sys.executable, manage, 'index_history', *([f'--budget={budget}'] if budget else [])],
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=2200)
+        if budget:
+            options += (f'--budget={budget}',)
+        done = subprocess.run([sys.executable, manage, 'index_history', *options],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3400)
         print(done.stdout, flush=True)
         if done.returncode:
-            raise RuntimeError(f'index_history: {done.stdout[-2000:]}')
+            raise RuntimeError(f'{work.key}: {done.stdout[-2000:]}')
         return json.loads(done.stdout.strip().splitlines()[-1])
 
 
+def index_history(budget=None, resume=False):
+    """Kazdou pulhodinu: indexace starsich dnu, den po dni do minulosti."""
+    return _into_the_past(history.INDEX, budget, resume)
+
+
+def match_history(budget=None, resume=False):
+    """Kazdou pulhodinu: casy, multibolidy a parovani s GMN u dnu, ktere uz index_history zaindexovala."""
+    return _into_the_past(history.MATCH, budget, resume, '--match')
+
+
 def pause_history():
-    """Zastavi indexaci starsich dnu po rozdelanem dni, dokud ji nekdo znovu nespusti."""
-    history.set_paused('paused by hand')
+    """Zastavi starsi data po rozdelanem dni, dokud je nekdo znovu nespusti."""
+    history.INDEX.set_paused('paused by hand')
+    return 'paused'
+
+
+def pause_matching():
+    history.MATCH.set_paused('paused by hand')
     return 'paused'
 
 

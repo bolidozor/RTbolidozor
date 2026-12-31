@@ -119,7 +119,7 @@ class IndexingStateTest(Pages):
         CachedStats.objects.create(key='index_history', data={'next': '2026-04-30', 'oldest': '2014-01-01', 'paused': 'paused by hand', 'months': {
             '2026-05': {'days': 31, 'files': 9, 'added': 7, 'unreadable': 2, 'seconds': 5}}, 'days': {
             f'2026-05-{d:02}': {'at': f'2026-12-31T0{9 - d}:00:00+00:00'} for d in range(1, 8)}})
-        for text in ('New files get into the database', 'AAA-R1', 'sends nothing', 'paused by hand', 'Next day 2026-04-30', '2026-05'):
+        for text in ('New files get into the database', 'AAA-R1', 'sends nothing', 'paused by hand', 'Next day 2026-04-30', '2026-05', 'Matching of older data', 'Next day 2026-05-31'):
             self.assertContains(self.client.get(page), text)
         CachedStats.objects.filter(key='index_check').update(data={'problem': 'OBS-R1 3', 'since': now, 'at': now, 'stations': {}})
         self.assertContains(self.client.get(page), 'New files do not get into the database')
@@ -129,6 +129,9 @@ class IndexingStateTest(Pages):
         self.assertEqual(OrmQ.objects.get().task['kwargs'], {'resume': True})
         tasks.pause_history()
         self.assertEqual(CachedStats.objects.get(key='index_history').data['paused'], 'paused by hand')
+        self.assertFalse(CachedStats.objects.filter(key='match_history').exists())
+        tasks.pause_matching()
+        self.assertEqual(CachedStats.objects.get(key='match_history').data['paused'], 'paused by hand')
 
 
 class JobsPageTest(Pages):

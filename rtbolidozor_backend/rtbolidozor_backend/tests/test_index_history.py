@@ -95,20 +95,20 @@ class IndexDayTest(Storage):
 
 class HistoryTest(Storage):
     def state(self):
-        return index_history.history_row().data
+        return index_history.INDEX.row().data
 
     def test_goes_back_to_the_oldest_year(self):
         self.write(self.at(date(2026, 1, 2)))
         self.write(self.at(date(2000, 1, 2)))       # a station with a wrong clock
         self.write(self.at(DAY))
-        result = index_history.run_history()
+        result = index_history.run_index()
         self.assertEqual((result['days'], result['added'], result['next']), (151, 2, '2025-12-31'))
         self.assertEqual(self.state()['months']['2026-01']['added'], 1)
         self.assertEqual(self.state()['months']['2026-05']['days'], 31)
         self.assertLessEqual(len(self.state()['days']), index_history.KEPT_DAYS)
         self.assertIn('2026-01-01', self.state()['days'])
-        self.assertTrue(index_history.history_summary()['finished'])
-        self.assertEqual(index_history.run_history()['days'], 0)
+        self.assertTrue(index_history.INDEX.summary()['finished'])
+        self.assertEqual(index_history.run_index()['days'], 0)
 
     def test_failed_day_is_tried_again_and_then_stops_everything(self):
         self.write(self.at(DAY))
@@ -116,22 +116,22 @@ class HistoryTest(Storage):
             for _ in range(3):
                 self.assertIsNone(self.state()['paused'])
                 with self.assertRaises(index_history.DayFailed):
-                    index_history.run_history()
+                    index_history.run_index()
                 self.assertEqual(self.state()['next'], f'{DAY}')
             self.assertIn('2026-05-31', self.state()['paused'])
-            self.assertIn('skipped', index_history.run_history())
-        index_history.set_paused(None)
-        self.assertGreater(index_history.run_history()['days'], 0)
+            self.assertIn('skipped', index_history.run_index())
+        index_history.INDEX.set_paused(None)
+        self.assertGreater(index_history.run_index()['days'], 0)
         self.assertIsNone(self.state()['failure'])
 
     def test_pause_during_the_work_is_kept(self):
         self.write(self.at(DAY))
 
         def pause(day, dirs):
-            index_history.set_paused('paused by hand')
+            index_history.INDEX.set_paused('paused by hand')
             return {'files': 0, 'added': 0, 'unreadable': 0, 'stations': []}
         with patch.object(index_history, 'index_day', side_effect=pause) as index:
-            index_history.run_history()
+            index_history.run_index()
         self.assertEqual(index.call_count, 1)
         self.assertEqual((self.state()['paused'], self.state()['next']), ('paused by hand', '2026-05-30'))
 
@@ -139,9 +139,70 @@ class HistoryTest(Storage):
         self.write(self.at(DAY))
         now = datetime.now(timezone.utc)
         CachedStats.objects.create(key=index_history.CHECK_KEY, data={'problem': 'x', 'at': now.isoformat(), 'stations': {}})
-        self.assertIn('skipped', index_history.run_history())
+        self.assertIn('skipped', index_history.run_index())
         CachedStats.objects.update(data={'problem': 'x', 'at': (now - timedelta(hours=3)).isoformat(), 'stations': {}})
-        self.assertIn('days', index_history.run_history())
+        self.assertIn('days', index_history.run_index())
+
+
+class MatchTest(Storage):
+    def setUp(self):
+        super().setUp()
+        self.make_station('OBS-R2')
+        for name in ('check_time_calibration', 'match_gmn_night'):
+            patcher = patch.object(tasks, name)
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+        self.check_time_calibration.side_effect = self.calibrate
+        self.match_gmn_night.side_effect = lambda day: {f'{day}': {'trajectories': 9, 'confirmed': 1, 'probable': 2, 'candidate': 3}}
+
+    def calibrate(self, start, lock):
+        for event in Event.objects.filter(obs_start_time__range=(start, start + timedelta(days=1))):
+            event.corrected_start_time, event.time_source = event.obs_start_time, 'gps'
+            event.save()
+        return {'stations': {'OBS-R1': {'recordings': 5}}, 'errors': {}, 'multibolids_by_chance': {'found': 4, 'by_chance': 0}}
+
+    def heard(self, when, *stations):
+        for station in stations:
+            Event.objects.create(station_id=station, obs_start_time=when)
+
+    def indexed_to(self, day):
+        row = index_history.INDEX.row()
+        row.data['next'] = f'{day - timedelta(days=1)}'
+        row.save()
+
+    def test_waits_for_the_indexing(self):
+        self.assertIn('not indexed', index_history.run_match()['waiting'])
+        self.indexed_to(DAY)
+        self.assertIn('not indexed', index_history.run_match()['waiting'])      # the day before may hold its recordings
+        self.indexed_to(DAY - timedelta(days=1))
+        self.assertEqual(index_history.run_match()['days'], 1)
+
+    def test_calibrates_groups_and_matches(self):
+        self.heard(self.at(DAY, 20), 'OBS-R1', 'OBS-R2')
+        self.heard(self.at(DAY - timedelta(days=2), 20), 'OBS-R1')
+        self.indexed_to(DAY - timedelta(days=4))
+        result = index_history.run_match()
+        self.assertEqual((result['days'], result['recordings'], result['multibolids'], result['matches']), (4, 5, 4, 6))
+        self.check_time_calibration.assert_called_once_with(self.at(DAY, 0), lock='calibrate_2026-05')
+        self.match_gmn_night.assert_called_once_with(DAY)       # one station is not enough for the other night
+
+    def test_morning_belongs_to_the_night_before(self):
+        self.heard(self.at(DAY, 2), 'OBS-R1', 'OBS-R2')
+        self.indexed_to(DAY - timedelta(days=3))
+        index_history.run_match()
+        self.match_gmn_night.assert_called_once_with(DAY - timedelta(days=1))
+
+    def test_error_of_a_station_or_of_gmn_is_a_failure(self):
+        self.heard(self.at(DAY, 20), 'OBS-R1', 'OBS-R2')
+        self.indexed_to(DAY - timedelta(days=4))
+        self.match_gmn_night.side_effect = lambda day: {f'{day}': 'paruje ji jina uloha'}
+        with self.assertRaises(index_history.DayFailed):
+            index_history.run_match()
+        self.check_time_calibration.side_effect = lambda start, lock: {'errors': {'OBS-R1': 'x'}}
+        with self.assertRaises(index_history.DayFailed):
+            index_history.run_match()
+        self.assertEqual(index_history.MATCH.row().data['tries'], 2)
+        self.assertIsNone(index_history.INDEX.row().data['failure'])
 
 
 class CheckTest(Storage):

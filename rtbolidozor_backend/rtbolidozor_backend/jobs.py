@@ -175,8 +175,11 @@ JOBS = {job.func: job for job in (
         3550, DaysForm),
     Job('regroup_days', 'Regroup multibolids', 'Groups events of each day again, with the times they have.', 1800, DaysForm),
     Job('index_history', 'Index older data', 'Goes on into the past from the last finished day, every half an hour on its own. '
-        'Starting it here also continues after a pause or a failure.', 2300, ResumeForm),
-    Job('pause_history', 'Pause the older data', 'Stops after the current day, until somebody starts it again.', 60),
+        'Starting it here also continues after a pause or a failure.', 3500, ResumeForm),
+    Job('match_history', 'Match older data', 'Times, multibolids and GMN of the days that are indexed, every half an hour on its own. '
+        'Starting it here also continues after a pause or a failure.', 3500, ResumeForm),
+    Job('pause_matching', 'Pause the matching of older data', 'Stops after the current day, until somebody starts it again.', 60),
+    Job('pause_history', 'Pause the indexing of older data', 'Stops after the current day, until somebody starts it again.', 60),
     Job('check_indexing', 'Check the indexing', 'Compares new files on the storage with the database.', 600),
     Job('fill_in_days', 'Fill in missing durations', 'Duration, frequency and magnitude from the meta.csv files.', 1800,
         DaysForm),

@@ -1,6 +1,6 @@
-"""Indexing of older data, day by day into the past, and a check that new files keep getting into the database.
+"""Indexing and matching of older data, day by day into the past, and a check that new files keep getting into the database.
 
-Both run on a schedule in the worker and keep their state in CachedStats; the Tasks page shows it.
+They run on a schedule in the worker and keep their state in CachedStats; the Tasks page shows it.
 """
 import hashlib
 import io
@@ -14,14 +14,13 @@ from astropy.io import fits
 from django.db import transaction
 from django_q.models import Task
 
-from . import station_status
+from . import multibolids, station_status
 from .models import CachedStats, Event, File, Snapshot, Station
 from .snapshot_times import snapshot_time
 from .station_status import FITS_BLOCK_SIZE, find_station_dirs, parse_file_time
 
 # --- older data --------------------------------------------------------------------------
 
-HISTORY_KEY = 'index_history'
 NEWEST_DAY = date(2026, 5, 31)      # everything after it was indexed in December 2026
 FIRST_YEAR = 2010                   # stations with a wrong clock have folders of the year 2000
 THREADS = 6                         # most of the time goes to waiting for the storage
@@ -150,90 +149,158 @@ def _oldest_day(dirs):
     return date(min(years), 1, 1) if years else NEWEST_DAY
 
 
-def _with_defaults(data):
-    return {'next': f'{NEWEST_DAY}', 'oldest': None, 'paused': None, 'failure': None, 'tries': 0, 'days': {}, 'months': {}, **data}
+class Backwards:
+    """Work that goes day by day into the past and remembers in CachedStats where it is."""
+    def __init__(self, key, newest, counts):
+        self.key, self.newest, self.counts = key, newest, counts
 
+    def _with_defaults(self, data):
+        return {'next': f'{self.newest}', 'oldest': None, 'paused': None, 'failure': None, 'tries': 0, 'days': {}, 'months': {}, **data}
 
-def history_row():
-    row, _ = CachedStats.objects.get_or_create(key=HISTORY_KEY, defaults={'data': {}})
-    row.data = _with_defaults(row.data)
-    return row
+    def row(self):
+        row, _ = CachedStats.objects.get_or_create(key=self.key, defaults={'data': {}})
+        row.data = self._with_defaults(row.data)
+        return row
 
+    def _store(self, row, paused=False):
+        """Saves the state. Somebody may have paused it meanwhile, so the pause is kept as it is in the database."""
+        with transaction.atomic():
+            current = CachedStats.objects.select_for_update().get(pk=row.pk).data.get('paused')
+            row.data['paused'] = paused if paused is not False else current
+            row.save()
 
-def _store(row, paused=False):
-    """Saves the state. Somebody may have paused it meanwhile, so the pause is kept as it is in the database."""
-    with transaction.atomic():
-        current = CachedStats.objects.select_for_update().get(pk=row.pk).data.get('paused')
-        row.data['paused'] = paused if paused is not False else current
-        row.save()
+    def set_paused(self, reason):
+        row = self.row()
+        with transaction.atomic():
+            row = CachedStats.objects.select_for_update().get(pk=row.pk)
+            row.data = {**row.data, 'paused': reason}
+            row.save()
 
+    def run(self, work, oldest, budget=1500, waits=lambda day: None):
+        """Calls work(day) until the budget runs out. A day that keeps failing stops the whole thing.
 
-def run_history(budget=1500, finish_day=None):
-    """Works back from state['next'] until the budget runs out. A day that keeps failing stops the whole thing."""
-    from .tasks import backfill_params
-    finish_day = finish_day or backfill_params
-    row, began, done = history_row(), time.monotonic(), []
-    state = row.data
-    if state['paused']:
-        return {'skipped': state['paused']}
-    if indexing_problem():
-        return {'skipped': 'new files do not get into the database, older data wait'}
-    dirs = find_station_dirs(station_status.STORAGE_ROOT)
-    if not dirs:
-        raise RuntimeError('The storage is empty or not mounted')
-    state['oldest'] = f'{_oldest_day(dirs)}'
-    while state['next'] >= state['oldest'] and time.monotonic() - began < budget and not state['paused']:
-        day, day_began = date.fromisoformat(state['next']), time.monotonic()
-        try:
-            result = index_day(day, dirs)
-            start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
-            finish_day(date_from=start, date_to=start + timedelta(days=1))
-        except Exception as error:
-            state['tries'] = state['tries'] % MAX_TRIES + 1
-            state['failure'] = {'day': f'{day}', 'error': f'{type(error).__name__}: {error}'[:500], 'at': _now()}
-            _store(row, f'stopped, {day} failed {MAX_TRIES} times' if state['tries'] >= MAX_TRIES else False)
-            raise
-        result.update(seconds=round(time.monotonic() - day_began, 1), at=_now())
-        print(day, result, flush=True)
-        done.append(result)
-        state['days'][f'{day}'] = result
-        state['days'] = dict(sorted(state['days'].items())[:KEPT_DAYS])     # the past goes on, so the oldest are the latest
-        month = state['months'].setdefault(f'{day:%Y-%m}', {'days': 0, 'files': 0, 'added': 0, 'unreadable': 0, 'seconds': 0})
-        month['days'] += 1
-        for key in ('files', 'added', 'unreadable', 'seconds'):
-            month[key] = round(month[key] + result[key], 1)
-        month['at'] = result['at']
-        state.update(next=f'{day - timedelta(days=1)}', tries=0, failure=None)
-        _store(row)
-    return {'days': len(done), 'added': sum(r['added'] for r in done), 'unreadable': sum(r['unreadable'] for r in done),
-            'next': state['next'], 'oldest': state['oldest']}
+        waits(day) returns the reason why the day cannot be done yet.
+        """
+        row, began, done, waiting = self.row(), time.monotonic(), [], None
+        state = row.data
+        if state['paused']:
+            return {'skipped': state['paused']}
+        if indexing_problem():
+            return {'skipped': 'new files do not get into the database, older data wait'}
+        state['oldest'] = f'{oldest}'
+        while state['next'] >= state['oldest'] and time.monotonic() - began < budget and not state['paused']:
+            day, day_began = date.fromisoformat(state['next']), time.monotonic()
+            waiting = waits(day)
+            if waiting:
+                break
+            try:
+                result = work(day)
+            except Exception as error:
+                state['tries'] = state['tries'] % MAX_TRIES + 1
+                state['failure'] = {'day': f'{day}', 'error': f'{type(error).__name__}: {error}'[:500], 'at': _now()}
+                self._store(row, f'stopped, {day} failed {MAX_TRIES} times' if state['tries'] >= MAX_TRIES else False)
+                raise
+            result.update(seconds=round(time.monotonic() - day_began, 1), at=_now())
+            print(day, result, flush=True)
+            done.append(result)
+            state['days'][f'{day}'] = result
+            state['days'] = dict(sorted(state['days'].items())[:KEPT_DAYS])     # it goes into the past, so the oldest are the latest
+            month = state['months'].setdefault(f'{day:%Y-%m}', {})
+            month['days'] = month.get('days', 0) + 1
+            for name in (*self.counts, 'seconds'):
+                month[name] = round(month.get(name, 0) + result.get(name, 0), 1)
+            month['at'] = result['at']
+            state.update(next=f'{day - timedelta(days=1)}', tries=0, failure=None)
+            self._store(row)
+        return {'days': len(done), **{name: sum(r.get(name, 0) for r in done) for name in self.counts},
+                'next': state['next'], 'oldest': state['oldest'], **({'waiting': waiting} if waiting else {})}
 
-
-def set_paused(reason):
-    row = history_row()
-    with transaction.atomic():
-        row = CachedStats.objects.select_for_update().get(pk=row.pk)
-        row.data = {**row.data, 'paused': reason}
-        row.save()
+    def summary(self):
+        """For the Tasks page: where it is, and when it could end at the speed of the last days."""
+        row = CachedStats.objects.filter(key=self.key).first()
+        state = self._with_defaults(row.data if row else {})
+        summary = {**state, 'counts': self.counts, 'finished': bool(state['oldest']) and state['next'] < state['oldest'],
+                   'months': [(month, values.get('days', 0), [values.get(name, 0) for name in self.counts])
+                              for month, values in sorted(state['months'].items())[:12]],
+                   'total': {name: sum(month.get(name, 0) for month in state['months'].values()) for name in self.counts}}
+        times = sorted(datetime.fromisoformat(day['at']) for day in state['days'].values())
+        if state['oldest'] and not summary['finished'] and len(times) > 5 and times[-1] > times[0]:
+            left = (date.fromisoformat(state['next']) - date.fromisoformat(state['oldest'])).days + 1
+            summary['left'] = left
+            summary['end'] = datetime.now(timezone.utc) + (times[-1] - times[0]) / (len(times) - 1) * left
+        return summary
 
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def history_summary():
-    """For the Tasks page: where it is, and when it could end at the speed of the last days."""
-    row = CachedStats.objects.filter(key=HISTORY_KEY).first()
-    state = _with_defaults(row.data if row else {})
-    summary = {**state, 'months': sorted(state['months'].items(), reverse=True)[-12:][::-1],
-               'finished': bool(state['oldest']) and state['next'] < state['oldest'],
-               'added': sum(month['added'] for month in state['months'].values())}
-    times = sorted(datetime.fromisoformat(day['at']) for day in state['days'].values())
-    if state['oldest'] and not summary['finished'] and len(times) > 5 and times[-1] > times[0]:
-        left = (date.fromisoformat(state['next']) - date.fromisoformat(state['oldest'])).days + 1
-        summary['left'] = left
-        summary['end'] = datetime.now(timezone.utc) + (times[-1] - times[0]) / (len(times) - 1) * left
-    return summary
+INDEX = Backwards('index_history', NEWEST_DAY, ('files', 'added', 'unreadable'))
+MATCH = Backwards('match_history', NEWEST_DAY, ('recordings', 'multibolids', 'matches'))
+
+
+def run_index(budget=1500, finish_day=None):
+    from .tasks import backfill_params
+    finish_day = finish_day or backfill_params
+    dirs = find_station_dirs(station_status.STORAGE_ROOT)
+    if not dirs:
+        raise RuntimeError('The storage is empty or not mounted')
+
+    def work(day):
+        result = index_day(day, dirs)
+        start = _start(day)
+        finish_day(date_from=start, date_to=start + timedelta(days=1))
+        return result
+    return INDEX.run(work, _oldest_day(dirs), budget)
+
+
+# --- times, multibolids and GMN of older data ----------------------------------------------
+
+OLDEST_MATCHED = date(2020, 1, 1)
+MIN_STATIONS = 2                    # a meteor path from GMN is kept when two stations heard it
+
+
+def _start(day):
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+
+
+def _stations(field, start, **conditions):
+    return Event.objects.filter(**{f'{field}__gte': start, f'{field}__lt': start + timedelta(days=1)}, **conditions).values(
+        'station').distinct().count()
+
+
+def match_day(day):
+    """Calibrates the times of a day, groups its events again and matches the night that begins on it.
+
+    The night ends the next noon; that day is done already, because the work goes into the past.
+    """
+    from . import tasks
+    start, result = _start(day), {'recordings': 0, 'multibolids': 0, 'matches': 0}
+    if _stations('obs_start_time', start) >= MIN_STATIONS:
+        calibrated = tasks.check_time_calibration(start, lock=f'calibrate_{day:%Y-%m}')
+        if isinstance(calibrated, str):
+            raise DayFailed(calibrated)
+        if calibrated['errors']:
+            raise DayFailed(f"calibration: {calibrated['errors']}")
+        result['recordings'] = sum(station['recordings'] for station in calibrated['stations'].values())
+        result['multibolids'] = calibrated['multibolids_by_chance']['found']
+    # GMN is not asked for nights with nothing to match
+    if _stations('corrected_start_time', start + timedelta(hours=12), time_source__in=multibolids.CALIBRATED) >= MIN_STATIONS:
+        counts = tasks.match_gmn_night(day).get(f'{day}')
+        if not isinstance(counts, dict):
+            raise DayFailed(f'GMN: {counts}')
+        result['matches'] = sum(counts.get(grade, 0) for grade in ('confirmed', 'probable', 'candidate'))
+    return result
+
+
+def _not_indexed_yet(day):
+    # Recordings of a night may be stored in the folder of the day before, so that one has to be indexed too
+    indexed_to = date.fromisoformat(INDEX.row().data['next'])
+    return None if indexed_to < day - timedelta(days=1) else f'{day} is not indexed yet'
+
+
+def run_match(budget=1500):
+    return MATCH.run(match_day, OLDEST_MATCHED, budget, _not_indexed_yet)
 
 
 # --- check of the regular indexing ---------------------------------------------------------
